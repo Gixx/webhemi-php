@@ -4128,6 +4128,7 @@ function SiteFileExplorer({
   const [propertiesItem, setPropertiesItem] = useState9(null);
   const [propertiesSaving, setPropertiesSaving] = useState9(false);
   const [errorMessage, setErrorMessage] = useState9(null);
+  const [deleteConfirmMessage, setDeleteConfirmMessage] = useState9(null);
   const [busy, setBusy] = useState9(false);
   const [prompt, setPrompt] = useState9(null);
   const uploadInputRef = useRef8(null);
@@ -4509,16 +4510,25 @@ function SiteFileExplorer({
         if (!inTrash) {
           softRefs.push(ref);
         }
-      } else {
-        const result = inTrash ? await api.purgeMedia(siteId, ref.id) : await api.deleteMedia(siteId, ref.id);
+      } else if (inTrash) {
+        const result = await api.purgeMedia(siteId, ref.id);
         if (!result.ok) {
           setErrorMessage(result.error.message);
           setBusy(false);
           await reloadForest();
           return;
         }
-        if (!inTrash) {
-          softRefs.push(ref);
+      } else {
+        const result = await api.deleteMedia(siteId, ref.id);
+        if (!result.ok) {
+          setErrorMessage(result.error.message);
+          setBusy(false);
+          await reloadForest();
+          return;
+        }
+        softRefs.push(ref);
+        for (const nodeId of result.data.cascadedMediaRefIds ?? []) {
+          softRefs.push({ type: "node", id: nodeId });
         }
       }
     }
@@ -4534,9 +4544,45 @@ function SiteFileExplorer({
     await reloadForest();
     setBusy(false);
   };
+  const prepareDeleteApi = async () => {
+    if (!api || siteId == null || selectedItems.length === 0) {
+      return;
+    }
+    const libraryMedia = selectedItems.filter((item) => {
+      const ref = parseExplorerEntityId(item.id);
+      return ref?.type === "media" && !isUnderExplorerTrash(forest, item.id);
+    });
+    if (libraryMedia.length === 0) {
+      await handleDeleteApi();
+      return;
+    }
+    setBusy(true);
+    const usages = [];
+    for (const item of libraryMedia) {
+      const ref = parseExplorerEntityId(item.id);
+      if (!ref || ref.type !== "media") {
+        continue;
+      }
+      const result = await api.getMediaUsage(siteId, ref.id);
+      if (!result.ok) {
+        setErrorMessage(result.error.message);
+        setBusy(false);
+        return;
+      }
+      if (result.data.mediaRefs.length > 0 || result.data.embeds.length > 0) {
+        usages.push({ label: item.label, usage: result.data });
+      }
+    }
+    setBusy(false);
+    if (usages.length === 0) {
+      await handleDeleteApi();
+      return;
+    }
+    setDeleteConfirmMessage(formatMediaDeleteConfirmMessage(usages));
+  };
   const handleDelete = () => {
     if (live) {
-      void handleDeleteApi();
+      void prepareDeleteApi();
       return;
     }
     handleDeleteLocal();
@@ -4853,6 +4899,21 @@ function SiteFileExplorer({
         onClose: () => setErrorMessage(null)
       }
     ) }) : null,
+    deleteConfirmMessage ? /* @__PURE__ */ jsx46(DesktopModal, { children: /* @__PURE__ */ jsx46(
+      MessageDialog,
+      {
+        type: "question",
+        title: "Delete media",
+        message: deleteConfirmMessage,
+        confirmLabel: "Yes",
+        cancelLabel: "No",
+        onClose: () => setDeleteConfirmMessage(null),
+        onConfirm: () => {
+          setDeleteConfirmMessage(null);
+          void handleDeleteApi();
+        }
+      }
+    ) }) : null,
     /* @__PURE__ */ jsx46(
       "input",
       {
@@ -4867,6 +4928,27 @@ function SiteFileExplorer({
       }
     )
   ] });
+}
+function formatMediaDeleteConfirmMessage(usages) {
+  const lines = [
+    "One or more media library items are still in use. Soft-delete them anyway?",
+    ""
+  ];
+  for (const { label, usage } of usages) {
+    const parts = [];
+    if (usage.mediaRefs.length > 0) {
+      parts.push(
+        `${usage.mediaRefs.length} site link${usage.mediaRefs.length === 1 ? "" : "s"} (will move to Recycle Bin)`
+      );
+    }
+    if (usage.embeds.length > 0) {
+      parts.push(
+        `${usage.embeds.length} document embed${usage.embeds.length === 1 ? "" : "s"} (will become empty)`
+      );
+    }
+    lines.push(`\u2022 ${label}: ${parts.join("; ")}`);
+  }
+  return lines.join("\n");
 }
 function mediaRefTitleAndSlug(label) {
   const title = label.trim() || "Media";
@@ -33678,6 +33760,7 @@ function createAdminApiClient(options = {}) {
       method: "PATCH",
       body: JSON.stringify(body)
     }),
+    getMediaUsage: (siteId, mediaId) => request(`/sites/${siteId}/media/${mediaId}/usage`),
     deleteMedia: (siteId, mediaId) => request(`/sites/${siteId}/media/${mediaId}`, {
       method: "DELETE"
     }),

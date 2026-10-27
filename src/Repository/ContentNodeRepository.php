@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Repository;
 
 use App\Entity\ContentNode;
+use App\Entity\ContentNodeKind;
 use App\Entity\ContentTree;
 use App\Entity\Site;
 use Doctrine\Bundle\DoctrineBundle\Repository\ServiceEntityRepository;
@@ -157,5 +158,44 @@ class ContentNodeRepository extends ServiceEntityRepository
             ->setParameter('mid', $mediaAssetId)
             ->getQuery()
             ->getSingleScalarResult();
+    }
+
+    /**
+     * @return list<ContentNode>
+     */
+    public function findLiveMediaRefs(int $mediaAssetId): array
+    {
+        /** @var list<ContentNode> */
+        return $this->createQueryBuilder('n')
+            ->andWhere('IDENTITY(n.mediaAsset) = :mid')
+            ->andWhere('n.kind = :kind')
+            ->andWhere('n.deletedAt IS NULL')
+            ->setParameter('mid', $mediaAssetId)
+            ->setParameter('kind', ContentNodeKind::MediaRef)
+            ->orderBy('n.title', 'ASC')
+            ->getQuery()
+            ->getResult();
+    }
+
+    /**
+     * Live documents that may contain Lexical embeds (non-empty body).
+     *
+     * @return list<ContentNode>
+     */
+    public function findLiveDocumentsWithBody(Site $site): array
+    {
+        /** @var list<ContentNode> */
+        return $this->createQueryBuilder('n')
+            ->andWhere('n.site = :site')
+            ->andWhere('n.kind = :kind')
+            ->andWhere('n.deletedAt IS NULL')
+            ->andWhere('n.body IS NOT NULL')
+            ->andWhere('n.body != :empty')
+            ->setParameter('site', $site)
+            ->setParameter('kind', ContentNodeKind::Document)
+            ->setParameter('empty', '')
+            ->orderBy('n.title', 'ASC')
+            ->getQuery()
+            ->getResult();
     }
 }

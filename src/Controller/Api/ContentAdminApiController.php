@@ -27,6 +27,7 @@ use App\Api\MediaAssetPurger;
 use App\Api\MediaAssetRestorer;
 use App\Api\MediaAssetSoftDeleter;
 use App\Api\MediaAssetUpdater;
+use App\Api\MediaAssetUsageFinder;
 use App\Api\MediaBlobStore;
 use App\Api\UpdateContentNodeInput;
 use App\Api\UploadedFileErrors;
@@ -470,6 +471,18 @@ final class ContentAdminApiController extends AbstractController
         return $response;
     }
 
+    #[Route('/media/{id}/usage', name: 'api_admin_media_usage', requirements: ['id' => '\d+'], methods: ['GET'])]
+    public function mediaUsage(
+        #[MapEntity(id: 'siteId')] Site $site,
+        #[MapEntity(id: 'id')] MediaAsset $asset,
+        MediaAssetUsageFinder $usage,
+    ): JsonResponse {
+        $this->requireSitePermission('media.list', $site);
+        $this->assertMediaSite($site, $asset);
+
+        return ApiJson::data($usage->find($site, $asset));
+    }
+
     #[Route('/media/{id}', name: 'api_admin_media_delete', requirements: ['id' => '\d+'], methods: ['DELETE'])]
     #[IsCsrfTokenValid('admin_api', tokenKey: 'X-CSRF-TOKEN', tokenSource: IsCsrfTokenValid::SOURCE_HEADER)]
     public function deleteMedia(
@@ -480,9 +493,12 @@ final class ContentAdminApiController extends AbstractController
         $this->requireSitePermission('media.delete', $site);
         $this->assertMediaSite($site, $asset);
         $user = $this->getUser();
-        $deleter->softDelete($asset, $user instanceof User ? $user : null);
+        $cascadedMediaRefIds = $deleter->softDelete($asset, $user instanceof User ? $user : null);
 
-        return ApiJson::data(MediaAssetApiMapper::toArray($asset));
+        return ApiJson::data([
+            ...MediaAssetApiMapper::toArray($asset),
+            'cascadedMediaRefIds' => $cascadedMediaRefIds,
+        ]);
     }
 
     #[Route('/media/{id}/restore', name: 'api_admin_media_restore', requirements: ['id' => '\d+'], methods: ['POST'])]
