@@ -1070,7 +1070,7 @@ var SystemIcon = forwardRef(
 );
 
 // src/admin/chrome/MenuPopup/MenuPopup.tsx
-import { useId as useId2, useRef as useRef4 } from "react";
+import { useId as useId2, useRef as useRef4, useState } from "react";
 
 // src/admin/chrome/MenuPopup/types.ts
 function isAdminMenuCheckable(item) {
@@ -1126,8 +1126,13 @@ function MenuPopup({
   const baseId = id ?? generatedId;
   const rootRef = useRef4(null);
   const gutterMode = resolveMenuGutterMode(items);
+  const [openSubmenuId, setOpenSubmenuId] = useState(null);
   const activate = (item) => {
     if (item.disabled) {
+      return;
+    }
+    if (item.children && item.children.length > 0) {
+      setOpenSubmenuId(item.id);
       return;
     }
     item.onSelect?.();
@@ -1136,7 +1141,7 @@ function MenuPopup({
   const onKeyDown2 = (event) => {
     const buttons = Array.from(
       rootRef.current?.querySelectorAll(
-        "button.menu-popup-item:not(:disabled)"
+        ":scope > .menu-popup-row > button.menu-popup-item:not(:disabled)"
       ) ?? []
     );
     if (buttons.length === 0) {
@@ -1158,6 +1163,17 @@ function MenuPopup({
     } else if (event.key === "End") {
       event.preventDefault();
       buttons[buttons.length - 1]?.focus();
+    } else if (event.key === "ArrowRight") {
+      const openItem = items.find(
+        (entry) => entry.kind === "item" && entry.id === openSubmenuId
+      );
+      if (openItem && openItem.kind === "item" && openItem.children?.length) {
+        event.preventDefault();
+        const cascade = rootRef.current?.querySelector(
+          ".menu-popup-cascade button.menu-popup-item:not(:disabled)"
+        );
+        cascade?.focus();
+      }
     }
   };
   return /* @__PURE__ */ jsx28(
@@ -1177,29 +1193,61 @@ function MenuPopup({
       onKeyDown: onKeyDown2,
       children: items.map((item) => {
         if (item.kind === "separator") {
-          return /* @__PURE__ */ jsx28("div", { className: "menu-popup-separator", role: "separator" }, item.id);
+          return /* @__PURE__ */ jsx28(
+            "div",
+            {
+              className: "menu-popup-separator",
+              role: "separator"
+            },
+            item.id
+          );
         }
         const role = isAdminMenuCheckable(item) ? item.role : item.role ?? "menuitem";
         const hasSubmenu = Boolean(item.children && item.children.length > 0);
+        const submenuOpen = hasSubmenu && openSubmenuId === item.id;
         return /* @__PURE__ */ jsxs9(
-          "button",
+          "div",
           {
-            type: "button",
-            role,
-            className: cn(
-              "menu-popup-item",
-              isAdminMenuCheckable(item) && item.checked && "is-checked",
-              item.disabled && "is-disabled",
-              hasSubmenu && "has-submenu"
-            ),
-            disabled: item.disabled,
-            "aria-checked": role === "menuitemradio" || role === "menuitemcheckbox" ? Boolean(item.checked) : void 0,
-            "aria-haspopup": hasSubmenu ? "menu" : void 0,
-            onClick: () => activate(item),
+            className: "menu-popup-row",
+            onMouseEnter: () => {
+              if (item.disabled) {
+                setOpenSubmenuId(null);
+                return;
+              }
+              setOpenSubmenuId(hasSubmenu ? item.id : null);
+            },
             children: [
-              /* @__PURE__ */ jsx28(LeadingGutter, { mode: gutterMode, item }),
-              /* @__PURE__ */ jsx28("span", { className: "menu-popup-label", children: /* @__PURE__ */ jsx28(MenuLabel, { text: item.label, accessKey: item.accessKey }) }),
-              hasSubmenu ? /* @__PURE__ */ jsx28("span", { className: "menu-popup-submenu-marker", "aria-hidden": true, children: "\u25B6" }) : null
+              /* @__PURE__ */ jsxs9(
+                "button",
+                {
+                  type: "button",
+                  role,
+                  className: cn(
+                    "menu-popup-item",
+                    isAdminMenuCheckable(item) && item.checked && "is-checked",
+                    item.disabled && "is-disabled",
+                    hasSubmenu && "has-submenu"
+                  ),
+                  disabled: item.disabled,
+                  "aria-checked": role === "menuitemradio" || role === "menuitemcheckbox" ? Boolean(item.checked) : void 0,
+                  "aria-haspopup": hasSubmenu ? "menu" : void 0,
+                  "aria-expanded": hasSubmenu ? submenuOpen : void 0,
+                  onClick: () => activate(item),
+                  children: [
+                    /* @__PURE__ */ jsx28(LeadingGutter, { mode: gutterMode, item }),
+                    /* @__PURE__ */ jsx28("span", { className: "menu-popup-label", children: /* @__PURE__ */ jsx28(MenuLabel, { text: item.label, accessKey: item.accessKey }) }),
+                    hasSubmenu ? /* @__PURE__ */ jsx28("span", { className: "menu-popup-submenu-marker", "aria-hidden": true, children: "\u25B6" }) : null
+                  ]
+                }
+              ),
+              submenuOpen && item.children ? /* @__PURE__ */ jsx28("div", { className: "menu-popup-cascade", children: /* @__PURE__ */ jsx28(
+                MenuPopup,
+                {
+                  items: item.children,
+                  "aria-label": item.label,
+                  onItemActivate
+                }
+              ) }) : null
             ]
           },
           item.id
@@ -1240,8 +1288,142 @@ function ContextMenu({
   );
 }
 
+// src/admin/chrome/ContextMenu/menuGlyph.tsx
+import { jsx as jsx30 } from "react/jsx-runtime";
+function menuGlyph(kind) {
+  return /* @__PURE__ */ jsx30("span", { className: `menu-popup-glyph ${kind}` });
+}
+
+// src/admin/chrome/ContextMenu/useAdminContextMenu.tsx
+import {
+  useCallback,
+  useEffect as useEffect3,
+  useLayoutEffect,
+  useRef as useRef5,
+  useState as useState2
+} from "react";
+import { createPortal } from "react-dom";
+import { jsx as jsx31 } from "react/jsx-runtime";
+var VIEWPORT_PAD = 4;
+var PRODUCT_Z_INDEX = 2e4;
+function portalRoot() {
+  return document.querySelector('[data-wh-theme="admin"]') ?? document.body;
+}
+function clampToViewport(left, top, width, height) {
+  const maxLeft = Math.max(VIEWPORT_PAD, window.innerWidth - width - VIEWPORT_PAD);
+  const maxTop = Math.max(VIEWPORT_PAD, window.innerHeight - height - VIEWPORT_PAD);
+  return {
+    left: Math.min(Math.max(VIEWPORT_PAD, left), maxLeft),
+    top: Math.min(Math.max(VIEWPORT_PAD, top), maxTop)
+  };
+}
+function useAdminContextMenu() {
+  const [state, setState] = useState2(null);
+  const menuRef = useRef5(null);
+  const closeContextMenu = useCallback(() => {
+    setState(null);
+  }, []);
+  const openContextMenu = useCallback(
+    (event, items, ariaLabel) => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (items.length === 0) {
+        setState(null);
+        return;
+      }
+      setState({
+        left: event.clientX,
+        top: event.clientY,
+        items,
+        ariaLabel
+      });
+    },
+    []
+  );
+  useLayoutEffect(() => {
+    if (!state) {
+      return;
+    }
+    const node = menuRef.current;
+    if (!node) {
+      return;
+    }
+    const popup = node.querySelector(":scope > .menu-popup") ?? node;
+    const rect = popup.getBoundingClientRect();
+    const next = clampToViewport(state.left, state.top, rect.width, rect.height);
+    if (next.left !== state.left || next.top !== state.top) {
+      setState({ ...state, left: next.left, top: next.top });
+    }
+  }, [state]);
+  useEffect3(() => {
+    if (!state) {
+      return;
+    }
+    const onPointerDown2 = (event) => {
+      const target = event.target;
+      if (target instanceof Node && menuRef.current?.contains(target)) {
+        return;
+      }
+      closeContextMenu();
+    };
+    const onKeyDown2 = (event) => {
+      if (event.key === "Escape") {
+        closeContextMenu();
+      }
+    };
+    const onScroll = () => {
+      closeContextMenu();
+    };
+    window.addEventListener("pointerdown", onPointerDown2, true);
+    window.addEventListener("keydown", onKeyDown2);
+    window.addEventListener("scroll", onScroll, true);
+    window.addEventListener("resize", closeContextMenu);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown2, true);
+      window.removeEventListener("keydown", onKeyDown2);
+      window.removeEventListener("scroll", onScroll, true);
+      window.removeEventListener("resize", closeContextMenu);
+    };
+  }, [state, closeContextMenu]);
+  const contextMenu = state && typeof document !== "undefined" ? createPortal(
+    /* @__PURE__ */ jsx31(
+      "div",
+      {
+        ref: menuRef,
+        className: "admin-context-menu-host",
+        "data-admin-context-menu": "",
+        style: {
+          position: "fixed",
+          left: state.left,
+          top: state.top,
+          zIndex: PRODUCT_Z_INDEX
+        },
+        children: /* @__PURE__ */ jsx31(
+          ContextMenu,
+          {
+            open: true,
+            position: "absolute",
+            left: 0,
+            top: 0,
+            items: state.items,
+            "aria-label": state.ariaLabel,
+            onItemActivate: () => closeContextMenu()
+          }
+        )
+      }
+    ),
+    portalRoot()
+  ) : null;
+  return {
+    openContextMenu,
+    closeContextMenu,
+    contextMenu,
+    contextMenuOpen: state != null
+  };
+}
+
 // src/admin/bricks/_lib/PaneWindowShell.tsx
-import { jsx as jsx30, jsxs as jsxs10 } from "react/jsx-runtime";
+import { jsx as jsx32, jsxs as jsxs10 } from "react/jsx-runtime";
 function PaneWindowShell({
   title,
   titleIcon,
@@ -1258,10 +1440,10 @@ function PaneWindowShell({
   ...rest
 }) {
   const mergedStyle = width !== void 0 ? { ...style, width } : style;
-  const controls = titleBarControls === null ? null : titleBarControls ?? /* @__PURE__ */ jsx30(TitleBarControls, { children: /* @__PURE__ */ jsx30(TitleBarControl, { action: "Close" }) });
+  const controls = titleBarControls === null ? null : titleBarControls ?? /* @__PURE__ */ jsx32(TitleBarControls, { children: /* @__PURE__ */ jsx32(TitleBarControl, { action: "Close" }) });
   return /* @__PURE__ */ jsxs10(Window, { className: cn(resizable && "resizable", className), style: mergedStyle, ...rest, children: [
     /* @__PURE__ */ jsxs10(TitleBar, { inactive, children: [
-      /* @__PURE__ */ jsx30(
+      /* @__PURE__ */ jsx32(
         TitleBarText,
         {
           className: titleIcon,
@@ -1271,13 +1453,13 @@ function PaneWindowShell({
       ),
       controls
     ] }),
-    /* @__PURE__ */ jsx30(WindowBody, { className: bodyClassName, children }),
+    /* @__PURE__ */ jsx32(WindowBody, { className: bodyClassName, children }),
     statusBar
   ] });
 }
 
 // src/admin/bricks/DialogWindow/DialogWindow.tsx
-import { Fragment as Fragment4, jsx as jsx31, jsxs as jsxs11 } from "react/jsx-runtime";
+import { Fragment as Fragment4, jsx as jsx33, jsxs as jsxs11 } from "react/jsx-runtime";
 function DialogWindow({
   banner,
   type = "none",
@@ -1287,22 +1469,22 @@ function DialogWindow({
   ...shell
 }) {
   const typed = type !== "none";
-  return /* @__PURE__ */ jsx31(PaneWindowShell, { className: cn("w-window-sm", className), ...shell, children: /* @__PURE__ */ jsxs11("div", { className: "window-pane dialog-panel-layout", children: [
-    banner ? /* @__PURE__ */ jsx31("div", { className: "panel banner", children: banner }) : null,
-    /* @__PURE__ */ jsx31("div", { className: cn("panel", typed && "dialog-typed"), children: typed ? /* @__PURE__ */ jsxs11(Fragment4, { children: [
-      /* @__PURE__ */ jsx31("span", { className: cn("dialog-icon", `dialog-icon--${type}`), "aria-hidden": true }),
-      /* @__PURE__ */ jsx31("div", { className: "dialog-body", children })
+  return /* @__PURE__ */ jsx33(PaneWindowShell, { className: cn("w-window-sm", className), ...shell, children: /* @__PURE__ */ jsxs11("div", { className: "window-pane dialog-panel-layout", children: [
+    banner ? /* @__PURE__ */ jsx33("div", { className: "panel banner", children: banner }) : null,
+    /* @__PURE__ */ jsx33("div", { className: cn("panel", typed && "dialog-typed"), children: typed ? /* @__PURE__ */ jsxs11(Fragment4, { children: [
+      /* @__PURE__ */ jsx33("span", { className: cn("dialog-icon", `dialog-icon--${type}`), "aria-hidden": true }),
+      /* @__PURE__ */ jsx33("div", { className: "dialog-body", children })
     ] }) : children }),
-    actions ? /* @__PURE__ */ jsx31("div", { className: "panel actions", children: actions }) : null
+    actions ? /* @__PURE__ */ jsx33("div", { className: "panel actions", children: actions }) : null
   ] }) });
 }
 
 // src/admin/bricks/FloatingModal/FloatingModal.tsx
 import {
-  useEffect as useEffect3,
-  useLayoutEffect,
-  useRef as useRef5,
-  useState
+  useEffect as useEffect4,
+  useLayoutEffect as useLayoutEffect2,
+  useRef as useRef6,
+  useState as useState3
 } from "react";
 
 // src/admin/shell/geometry.ts
@@ -1346,7 +1528,7 @@ function findShellTitleBar(host) {
 }
 
 // src/admin/bricks/FloatingModal/FloatingModal.tsx
-import { jsx as jsx32 } from "react/jsx-runtime";
+import { jsx as jsx34 } from "react/jsx-runtime";
 function findOuterTitleBar(host) {
   const win = host.querySelector(":scope > .window");
   if (!(win instanceof HTMLElement)) {
@@ -1390,14 +1572,14 @@ function FloatingModal({
   rootRef,
   "data-owner-window": dataOwnerWindow
 }) {
-  const nodeRef = useRef5(null);
-  const dragRef = useRef5(null);
-  const [pos, setPos] = useState(null);
+  const nodeRef = useRef6(null);
+  const dragRef = useRef6(null);
+  const [pos, setPos] = useState3(null);
   const setRoot = (node) => {
     nodeRef.current = node;
     assignRef(rootRef, node);
   };
-  useLayoutEffect(() => {
+  useLayoutEffect2(() => {
     const root = nodeRef.current;
     const bounds = boundsEl ?? root?.parentElement;
     if (!root || !bounds) {
@@ -1410,7 +1592,7 @@ function FloatingModal({
     const top = Math.max(0, Math.floor((work.height - height) / 2));
     setPos(clampModalPosition(bounds, width, height, left, top));
   }, [boundsEl]);
-  useEffect3(() => {
+  useEffect4(() => {
     const onMove = (event) => {
       const session = dragRef.current;
       const root = nodeRef.current;
@@ -1492,7 +1674,7 @@ function FloatingModal({
     ...style,
     ...pos ? { left: pos.left, top: pos.top, visibility: "visible" } : { visibility: "hidden" }
   };
-  return /* @__PURE__ */ jsx32(
+  return /* @__PURE__ */ jsx34(
     "div",
     {
       ref: setRoot,
@@ -1508,13 +1690,13 @@ function FloatingModal({
 // src/admin/bricks/DesktopModal/DesktopModal.tsx
 import {
   createContext,
-  useCallback,
+  useCallback as useCallback2,
   useContext,
-  useLayoutEffect as useLayoutEffect2,
+  useLayoutEffect as useLayoutEffect3,
   useMemo,
-  useState as useState2
+  useState as useState4
 } from "react";
-import { createPortal } from "react-dom";
+import { createPortal as createPortal2 } from "react-dom";
 
 // src/admin/lib/assetPaths.ts
 var ADMIN_ASSETS_BASE = "/assets/admin";
@@ -1616,7 +1798,7 @@ function flashOwnedModalAttention(modalHost, options = {}) {
 }
 
 // src/admin/bricks/DesktopModal/DesktopModal.tsx
-import { Fragment as Fragment5, jsx as jsx33, jsxs as jsxs12 } from "react/jsx-runtime";
+import { Fragment as Fragment5, jsx as jsx35, jsxs as jsxs12 } from "react/jsx-runtime";
 var DesktopModalContext = createContext(null);
 function findDashboard(from) {
   const closest = from?.closest(".dashboard");
@@ -1688,13 +1870,13 @@ function DesktopModal({
   dingSoundUrl
 }) {
   const parentModal = useContext(DesktopModalContext);
-  const [anchor, setAnchor] = useState2(null);
-  const [dashboard, setDashboard] = useState2(null);
-  const [blockTarget, setBlockTarget] = useState2(null);
-  const [floatingRoot, setFloatingRoot] = useState2(null);
-  const [modalZIndex, setModalZIndex] = useState2(null);
-  const [ownerId, setOwnerId] = useState2(null);
-  useLayoutEffect2(() => {
+  const [anchor, setAnchor] = useState4(null);
+  const [dashboard, setDashboard] = useState4(null);
+  const [blockTarget, setBlockTarget] = useState4(null);
+  const [floatingRoot, setFloatingRoot] = useState4(null);
+  const [modalZIndex, setModalZIndex] = useState4(null);
+  const [ownerId, setOwnerId] = useState4(null);
+  useLayoutEffect3(() => {
     const desk = findDashboard(anchor);
     const owner = findOwnerShellWindow(anchor);
     const id = ownerWindowId(owner);
@@ -1713,7 +1895,7 @@ function DesktopModal({
     }
     setBlockTarget(findHostBlockTarget(anchor));
   }, [parentModal, layer, anchor, floatingRoot]);
-  useLayoutEffect2(() => {
+  useLayoutEffect3(() => {
     const owner = findOwnerShellWindow(anchor);
     const desk = findDashboard(anchor);
     if (owner) {
@@ -1766,7 +1948,7 @@ function DesktopModal({
     () => ({ floatingRoot }),
     [floatingRoot]
   );
-  const onBlockedPointerDown = useCallback(
+  const onBlockedPointerDown = useCallback2(
     (event) => {
       if (event.button !== 0) {
         return;
@@ -1784,7 +1966,7 @@ function DesktopModal({
     layer === "alert" && "is-alert",
     className
   );
-  const modal = /* @__PURE__ */ jsx33(DesktopModalContext.Provider, { value: contextValue3, children: /* @__PURE__ */ jsx33(
+  const modal = /* @__PURE__ */ jsx35(DesktopModalContext.Provider, { value: contextValue3, children: /* @__PURE__ */ jsx35(
     FloatingModal,
     {
       boundsEl: dashboard,
@@ -1795,7 +1977,7 @@ function DesktopModal({
       children
     }
   ) });
-  const blocker = /* @__PURE__ */ jsx33(
+  const blocker = /* @__PURE__ */ jsx35(
     "div",
     {
       className: "modal-blocker",
@@ -1805,7 +1987,7 @@ function DesktopModal({
   );
   if (dashboard == null) {
     return /* @__PURE__ */ jsxs12(Fragment5, { children: [
-      /* @__PURE__ */ jsx33("span", { ref: setAnchor, className: "desktop-modal-anchor", hidden: true }),
+      /* @__PURE__ */ jsx35("span", { ref: setAnchor, className: "desktop-modal-anchor", hidden: true }),
       /* @__PURE__ */ jsxs12(
         "div",
         {
@@ -1823,14 +2005,14 @@ function DesktopModal({
     ] });
   }
   return /* @__PURE__ */ jsxs12(Fragment5, { children: [
-    /* @__PURE__ */ jsx33("span", { ref: setAnchor, className: "desktop-modal-anchor", hidden: true }),
-    blockTarget != null ? createPortal(blocker, blockTarget) : null,
-    createPortal(modal, dashboard)
+    /* @__PURE__ */ jsx35("span", { ref: setAnchor, className: "desktop-modal-anchor", hidden: true }),
+    blockTarget != null ? createPortal2(blocker, blockTarget) : null,
+    createPortal2(modal, dashboard)
   ] });
 }
 
 // src/admin/bricks/MessageDialog/MessageDialog.tsx
-import { Fragment as Fragment6, jsx as jsx34, jsxs as jsxs13 } from "react/jsx-runtime";
+import { Fragment as Fragment6, jsx as jsx36, jsxs as jsxs13 } from "react/jsx-runtime";
 var DEFAULT_TITLES = {
   info: "WebHemi",
   question: "Confirm",
@@ -1849,24 +2031,24 @@ function MessageDialog({
   cancelLabel = "No"
 }) {
   const isConfirm = typeof onConfirm === "function";
-  return /* @__PURE__ */ jsx34(
+  return /* @__PURE__ */ jsx36(
     DialogWindow,
     {
       className: cn("message-dialog", className),
       type,
       title: title ?? DEFAULT_TITLES[type],
-      titleBarControls: /* @__PURE__ */ jsx34(TitleBarControls, { children: /* @__PURE__ */ jsx34(TitleBarControl, { action: "Close", onClick: onClose }) }),
-      actions: /* @__PURE__ */ jsx34(FieldRow, { className: "justify-center", children: isConfirm ? /* @__PURE__ */ jsxs13(Fragment6, { children: [
-        /* @__PURE__ */ jsx34(Button, { type: "button", isDefault: true, accessKey: "y", onClick: onConfirm, children: confirmLabel }),
-        /* @__PURE__ */ jsx34(Button, { type: "button", accessKey: "n", onClick: onClose, children: cancelLabel })
-      ] }) : /* @__PURE__ */ jsx34(Button, { type: "button", isDefault: true, accessKey: "o", onClick: onClose, children: okLabel }) }),
-      children: message.split("\n").map((line, index) => /* @__PURE__ */ jsx34("p", { style: { marginTop: 0, marginBottom: 8 }, children: line }, `${index}-${line}`))
+      titleBarControls: /* @__PURE__ */ jsx36(TitleBarControls, { children: /* @__PURE__ */ jsx36(TitleBarControl, { action: "Close", onClick: onClose }) }),
+      actions: /* @__PURE__ */ jsx36(FieldRow, { className: "justify-center", children: isConfirm ? /* @__PURE__ */ jsxs13(Fragment6, { children: [
+        /* @__PURE__ */ jsx36(Button, { type: "button", isDefault: true, accessKey: "y", onClick: onConfirm, children: confirmLabel }),
+        /* @__PURE__ */ jsx36(Button, { type: "button", accessKey: "n", onClick: onClose, children: cancelLabel })
+      ] }) : /* @__PURE__ */ jsx36(Button, { type: "button", isDefault: true, accessKey: "o", onClick: onClose, children: okLabel }) }),
+      children: message.split("\n").map((line, index) => /* @__PURE__ */ jsx36("p", { style: { marginTop: 0, marginBottom: 8 }, children: line }, `${index}-${line}`))
     }
   );
 }
 
 // src/admin/bricks/IconPanelWindow/IconPanelWindow.tsx
-import { jsx as jsx35, jsxs as jsxs14 } from "react/jsx-runtime";
+import { jsx as jsx37, jsxs as jsxs14 } from "react/jsx-runtime";
 function IconPanelWindow({
   info,
   infoUnselected = false,
@@ -1879,37 +2061,37 @@ function IconPanelWindow({
   const paneStyle = {
     height: typeof paneHeight === "number" ? `${paneHeight}px` : paneHeight
   };
-  return /* @__PURE__ */ jsx35(
+  return /* @__PURE__ */ jsx37(
     PaneWindowShell,
     {
       className: cn("w-window-xl", className),
       resizable,
       ...shell,
       children: /* @__PURE__ */ jsxs14(FieldBorder, { scrollable: true, className: "window-pane icon-panel-layout", style: paneStyle, children: [
-        /* @__PURE__ */ jsx35("div", { className: cn("panel info", infoUnselected && "unselected"), children: info }),
-        /* @__PURE__ */ jsx35("div", { className: "panel icon-list", children })
+        /* @__PURE__ */ jsx37("div", { className: cn("panel info", infoUnselected && "unselected"), children: info }),
+        /* @__PURE__ */ jsx37("div", { className: "panel icon-list", children })
       ] })
     }
   );
 }
 
 // src/admin/bricks/IconPanelWindow/IconPanelSelectionInfo.tsx
-import { Fragment as Fragment7, jsx as jsx36, jsxs as jsxs15 } from "react/jsx-runtime";
+import { Fragment as Fragment7, jsx as jsx38, jsxs as jsxs15 } from "react/jsx-runtime";
 function IconPanelSelectionInfo({
   kind,
   label,
   description
 }) {
   return /* @__PURE__ */ jsxs15(Fragment7, { children: [
-    /* @__PURE__ */ jsx36("span", { className: cn("info-icon", kind), "aria-hidden": true }),
-    /* @__PURE__ */ jsx36("h1", { className: "info-title", children: label }),
-    /* @__PURE__ */ jsx36("hr", { className: "info-separator" }),
-    /* @__PURE__ */ jsx36("p", { className: "info-description", children: description })
+    /* @__PURE__ */ jsx38("span", { className: cn("info-icon", kind), "aria-hidden": true }),
+    /* @__PURE__ */ jsx38("h1", { className: "info-title", children: label }),
+    /* @__PURE__ */ jsx38("hr", { className: "info-separator" }),
+    /* @__PURE__ */ jsx38("p", { className: "info-description", children: description })
   ] });
 }
 
 // src/admin/bricks/WizardWindow/WizardWindow.tsx
-import { jsx as jsx37, jsxs as jsxs16 } from "react/jsx-runtime";
+import { jsx as jsx39, jsxs as jsxs16 } from "react/jsx-runtime";
 function WizardWindow({
   banner,
   info,
@@ -1917,15 +2099,15 @@ function WizardWindow({
   className,
   ...shell
 }) {
-  return /* @__PURE__ */ jsx37(PaneWindowShell, { className: cn("w-window-md", className), ...shell, children: /* @__PURE__ */ jsxs16("div", { className: "window-pane wizard-panel-layout", children: [
-    /* @__PURE__ */ jsx37("div", { className: "panel banner", children: banner }),
-    /* @__PURE__ */ jsx37("div", { className: "panel info", children: info }),
-    /* @__PURE__ */ jsx37("div", { className: "panel actions", children: actions })
+  return /* @__PURE__ */ jsx39(PaneWindowShell, { className: cn("w-window-md", className), ...shell, children: /* @__PURE__ */ jsxs16("div", { className: "window-pane wizard-panel-layout", children: [
+    /* @__PURE__ */ jsx39("div", { className: "panel banner", children: banner }),
+    /* @__PURE__ */ jsx39("div", { className: "panel info", children: info }),
+    /* @__PURE__ */ jsx39("div", { className: "panel actions", children: actions })
   ] }) });
 }
 
 // src/admin/bricks/HeadingPanelWindow/HeadingPanelWindow.tsx
-import { jsx as jsx38, jsxs as jsxs17 } from "react/jsx-runtime";
+import { jsx as jsx40, jsxs as jsxs17 } from "react/jsx-runtime";
 function HeadingPanelWindow({
   heading,
   children,
@@ -1933,18 +2115,24 @@ function HeadingPanelWindow({
   className,
   ...shell
 }) {
-  return /* @__PURE__ */ jsx38(PaneWindowShell, { className: cn(className), ...shell, children: /* @__PURE__ */ jsxs17("div", { className: "window-pane heading-panel-layout", children: [
-    heading != null ? /* @__PURE__ */ jsx38("div", { className: "panel", children: heading }) : null,
-    /* @__PURE__ */ jsx38("div", { className: "panel", children }),
-    actions != null ? /* @__PURE__ */ jsx38("div", { className: "panel actions", children: actions }) : null
+  return /* @__PURE__ */ jsx40(PaneWindowShell, { className: cn(className), ...shell, children: /* @__PURE__ */ jsxs17("div", { className: "window-pane heading-panel-layout", children: [
+    heading != null ? /* @__PURE__ */ jsx40("div", { className: "panel", children: heading }) : null,
+    /* @__PURE__ */ jsx40("div", { className: "panel", children }),
+    actions != null ? /* @__PURE__ */ jsx40("div", { className: "panel actions", children: actions }) : null
   ] }) });
 }
 
 // src/admin/bricks/FileExplorerWindow/FileExplorerWindow.tsx
-import { useEffect as useEffect5, useMemo as useMemo2, useState as useState6 } from "react";
+import {
+  useEffect as useEffect6,
+  useMemo as useMemo2,
+  useRef as useRef9,
+  useState as useState8
+} from "react";
+import { flushSync } from "react-dom";
 
 // src/admin/bricks/FileExplorerWindow/ExplorerContent.tsx
-import { useState as useState3 } from "react";
+import { useState as useState5 } from "react";
 
 // src/admin/bricks/FileExplorerWindow/explorerDnd.ts
 var EXPLORER_DND_MIME = "application/x-webhemi-explorer-ids";
@@ -2104,9 +2292,9 @@ function findExplorerAncestorIds(roots, id) {
 }
 
 // src/admin/bricks/FileExplorerWindow/ExplorerContent.tsx
-import { jsx as jsx39, jsxs as jsxs18 } from "react/jsx-runtime";
+import { jsx as jsx41, jsxs as jsxs18 } from "react/jsx-runtime";
 function Glyph({ kind }) {
-  return /* @__PURE__ */ jsx39("span", { className: cn("explorer-glyph", kind), "aria-hidden": true });
+  return /* @__PURE__ */ jsx41("span", { className: cn("explorer-glyph", kind), "aria-hidden": true });
 }
 function modifiersFromEvent(event) {
   return {
@@ -2133,12 +2321,14 @@ function ExplorerContent({
   onSelect,
   onOpen,
   onItemsDrop,
-  onOsFilesDrop
+  onOsFilesDrop,
+  onItemContextMenu,
+  onPaneContextMenu
 }) {
   const selected = new Set(selectedIds);
   const cut = new Set(cutItemIds);
-  const [dragOverId, setDragOverId] = useState3(null);
-  const [osDragOver, setOsDragOver] = useState3(false);
+  const [dragOverId, setDragOverId] = useState5(null);
+  const [osDragOver, setOsDragOver] = useState5(false);
   const openItem = (item) => {
     onOpen?.(item);
   };
@@ -2254,13 +2444,26 @@ function ExplorerContent({
     osDragOver && "is-os-file-drag-over",
     onOsFilesDrop && "is-os-file-dropzone"
   );
-  const paneHandlers = onOsFilesDrop ? {
-    onDragOver: onDragOverPane,
-    onDragLeave: onDragLeavePane,
-    onDrop: onDropPane
-  } : {};
+  const paneHandlers = {
+    ...onOsFilesDrop ? {
+      onDragOver: onDragOverPane,
+      onDragLeave: onDragLeavePane,
+      onDrop: onDropPane
+    } : {},
+    onContextMenu: onPaneContextMenu ? (event) => {
+      if (event.target !== event.currentTarget) {
+        const itemHost = event.target.closest(
+          ".icon, .explorer-list-item, tr"
+        );
+        if (itemHost) {
+          return;
+        }
+      }
+      onPaneContextMenu(event);
+    } : void 0
+  };
   if (view === "large-icons") {
-    return /* @__PURE__ */ jsx39("div", { className: paneClass, ...paneHandlers, children: items.map((item) => /* @__PURE__ */ jsx39(
+    return /* @__PURE__ */ jsx41("div", { className: paneClass, ...paneHandlers, children: items.map((item) => /* @__PURE__ */ jsx41(
       SystemIcon,
       {
         kind: item.kind,
@@ -2270,6 +2473,7 @@ function ExplorerContent({
         className: itemClass(item),
         onActivate: (event) => selectFromMouse(item, event),
         onOpen: () => openItem(item),
+        onContextMenu: onItemContextMenu ? (event) => onItemContextMenu(item, event) : void 0,
         onDragStart: (event) => onDragStartItem(item, event),
         onDragOver: (event) => onDragOverItem(item, event),
         onDragLeave: () => onDragLeaveItem(item),
@@ -2279,7 +2483,7 @@ function ExplorerContent({
     )) });
   }
   if (view === "list") {
-    return /* @__PURE__ */ jsx39("div", { className: paneClass, ...paneHandlers, children: items.map((item) => /* @__PURE__ */ jsxs18(
+    return /* @__PURE__ */ jsx41("div", { className: paneClass, ...paneHandlers, children: items.map((item) => /* @__PURE__ */ jsxs18(
       "a",
       {
         href: "#",
@@ -2293,26 +2497,27 @@ function ExplorerContent({
           event.preventDefault();
           openItem(item);
         },
+        onContextMenu: onItemContextMenu ? (event) => onItemContextMenu(item, event) : void 0,
         onDragStart: (event) => onDragStartItem(item, event),
         onDragOver: (event) => onDragOverItem(item, event),
         onDragLeave: () => onDragLeaveItem(item),
         onDrop: (event) => onDropItem(item, event),
         children: [
-          /* @__PURE__ */ jsx39(Glyph, { kind: item.kind }),
-          /* @__PURE__ */ jsx39("span", { className: "label", children: item.label })
+          /* @__PURE__ */ jsx41(Glyph, { kind: item.kind }),
+          /* @__PURE__ */ jsx41("span", { className: "label", children: item.label })
         ]
       },
       item.id
     )) });
   }
-  return /* @__PURE__ */ jsx39("div", { className: paneClass, ...paneHandlers, children: /* @__PURE__ */ jsxs18(Table, { className: "explorer-details", children: [
-    /* @__PURE__ */ jsx39("thead", { children: /* @__PURE__ */ jsxs18("tr", { children: [
-      /* @__PURE__ */ jsx39("th", { children: "Name" }),
-      /* @__PURE__ */ jsx39("th", { children: "Size" }),
-      /* @__PURE__ */ jsx39("th", { children: "Type" }),
-      /* @__PURE__ */ jsx39("th", { children: "Modified" })
+  return /* @__PURE__ */ jsx41("div", { className: paneClass, ...paneHandlers, children: /* @__PURE__ */ jsxs18(Table, { className: "explorer-details", children: [
+    /* @__PURE__ */ jsx41("thead", { children: /* @__PURE__ */ jsxs18("tr", { children: [
+      /* @__PURE__ */ jsx41("th", { children: "Name" }),
+      /* @__PURE__ */ jsx41("th", { children: "Size" }),
+      /* @__PURE__ */ jsx41("th", { children: "Type" }),
+      /* @__PURE__ */ jsx41("th", { children: "Modified" })
     ] }) }),
-    /* @__PURE__ */ jsx39("tbody", { children: items.map((item) => /* @__PURE__ */ jsxs18(
+    /* @__PURE__ */ jsx41("tbody", { children: items.map((item) => /* @__PURE__ */ jsxs18(
       TableRow,
       {
         draggable: Boolean(onItemsDrop),
@@ -2320,18 +2525,19 @@ function ExplorerContent({
         className: itemClass(item),
         onClick: (event) => selectFromMouse(item, event),
         onDoubleClick: () => openItem(item),
+        onContextMenu: onItemContextMenu ? (event) => onItemContextMenu(item, event) : void 0,
         onDragStart: (event) => onDragStartItem(item, event),
         onDragOver: (event) => onDragOverItem(item, event),
         onDragLeave: () => onDragLeaveItem(item),
         onDrop: (event) => onDropItem(item, event),
         children: [
           /* @__PURE__ */ jsxs18("td", { className: "name-cell", children: [
-            /* @__PURE__ */ jsx39(Glyph, { kind: item.kind }),
+            /* @__PURE__ */ jsx41(Glyph, { kind: item.kind }),
             item.label
           ] }),
-          /* @__PURE__ */ jsx39("td", { children: formatExplorerSize(item.sizeBytes) }),
-          /* @__PURE__ */ jsx39("td", { children: item.typeLabel ?? "" }),
-          /* @__PURE__ */ jsx39("td", { children: item.modifiedAt ?? "" })
+          /* @__PURE__ */ jsx41("td", { children: formatExplorerSize(item.sizeBytes) }),
+          /* @__PURE__ */ jsx41("td", { children: item.typeLabel ?? "" }),
+          /* @__PURE__ */ jsx41("td", { children: item.modifiedAt ?? "" })
         ]
       },
       item.id
@@ -2339,19 +2545,230 @@ function ExplorerContent({
   ] }) });
 }
 
+// src/admin/bricks/FileExplorerWindow/explorerContextMenus.ts
+function viewSubmenu(state) {
+  const { view, onViewChange, onRefresh, statusBarVisible = true, onStatusBarToggle } = state;
+  return [
+    {
+      kind: "item",
+      id: "large-icons",
+      label: "Large Icons",
+      accessKey: "G",
+      role: "menuitemradio",
+      checked: view === "large-icons",
+      disabled: !onViewChange,
+      onSelect: () => onViewChange?.("large-icons")
+    },
+    {
+      kind: "item",
+      id: "list",
+      label: "List",
+      accessKey: "L",
+      role: "menuitemradio",
+      checked: view === "list",
+      disabled: !onViewChange,
+      onSelect: () => onViewChange?.("list")
+    },
+    {
+      kind: "item",
+      id: "details",
+      label: "Details",
+      accessKey: "D",
+      role: "menuitemradio",
+      checked: view === "details",
+      disabled: !onViewChange,
+      onSelect: () => onViewChange?.("details")
+    },
+    { kind: "separator", id: "view-sep-1" },
+    {
+      kind: "item",
+      id: "refresh",
+      label: "Refresh",
+      accessKey: "R",
+      disabled: !onRefresh,
+      onSelect: onRefresh
+    },
+    {
+      kind: "item",
+      id: "status-bar",
+      label: "Status Bar",
+      accessKey: "B",
+      role: "menuitemcheckbox",
+      checked: statusBarVisible,
+      disabled: !onStatusBarToggle,
+      onSelect: onStatusBarToggle
+    }
+  ];
+}
+function explorerItemContextMenu(state) {
+  const {
+    onFileOpen,
+    fileOpenDisabled = false,
+    onCut,
+    onCopy,
+    onPaste,
+    onRename,
+    onDelete,
+    onProperties
+  } = state;
+  return [
+    {
+      kind: "item",
+      id: "open",
+      label: "Open",
+      accessKey: "O",
+      disabled: !onFileOpen || fileOpenDisabled,
+      onSelect: onFileOpen
+    },
+    { kind: "separator", id: "item-sep-1" },
+    {
+      kind: "item",
+      id: "cut",
+      label: "Cut",
+      accessKey: "T",
+      icon: menuGlyph("cut"),
+      disabled: !onCut,
+      onSelect: onCut
+    },
+    {
+      kind: "item",
+      id: "copy",
+      label: "Copy",
+      accessKey: "C",
+      icon: menuGlyph("copy"),
+      disabled: !onCopy,
+      onSelect: onCopy
+    },
+    {
+      kind: "item",
+      id: "paste",
+      label: "Paste",
+      accessKey: "P",
+      icon: menuGlyph("paste"),
+      disabled: !onPaste,
+      onSelect: onPaste
+    },
+    { kind: "separator", id: "item-sep-2" },
+    {
+      kind: "item",
+      id: "rename",
+      label: "Rename",
+      accessKey: "M",
+      disabled: !onRename,
+      onSelect: onRename
+    },
+    {
+      kind: "item",
+      id: "delete",
+      label: "Delete",
+      accessKey: "D",
+      icon: menuGlyph("delete"),
+      disabled: !onDelete,
+      onSelect: onDelete
+    },
+    { kind: "separator", id: "item-sep-3" },
+    {
+      kind: "item",
+      id: "properties",
+      label: "Properties",
+      accessKey: "R",
+      icon: menuGlyph("properties"),
+      disabled: !onProperties,
+      onSelect: onProperties
+    }
+  ];
+}
+function explorerBackgroundContextMenu(state) {
+  const {
+    onNewFolder,
+    onNewPage,
+    onUploadMedia,
+    onPaste,
+    onSelectAll,
+    onOpenSettings
+  } = state;
+  const items = [
+    {
+      kind: "item",
+      id: "view",
+      label: "View",
+      accessKey: "V",
+      children: viewSubmenu(state)
+    },
+    { kind: "separator", id: "bg-sep-1" },
+    {
+      kind: "item",
+      id: "paste",
+      label: "Paste",
+      accessKey: "P",
+      icon: menuGlyph("paste"),
+      disabled: !onPaste,
+      onSelect: onPaste
+    },
+    {
+      kind: "item",
+      id: "new-folder",
+      label: "New Folder",
+      accessKey: "F",
+      disabled: !onNewFolder,
+      onSelect: onNewFolder
+    }
+  ];
+  if (onUploadMedia) {
+    items.push({
+      kind: "item",
+      id: "upload-media",
+      label: "Upload\u2026",
+      accessKey: "U",
+      onSelect: onUploadMedia
+    });
+  } else {
+    items.push({
+      kind: "item",
+      id: "new-page",
+      label: "New Page",
+      accessKey: "N",
+      disabled: !onNewPage,
+      onSelect: onNewPage
+    });
+  }
+  if (onOpenSettings) {
+    items.push(
+      { kind: "separator", id: "bg-sep-settings" },
+      {
+        kind: "item",
+        id: "settings",
+        label: "Settings",
+        accessKey: "S",
+        icon: menuGlyph("settings"),
+        onSelect: onOpenSettings
+      }
+    );
+  }
+  items.push(
+    { kind: "separator", id: "bg-sep-2" },
+    {
+      kind: "item",
+      id: "select-all",
+      label: "Select All",
+      accessKey: "A",
+      disabled: !onSelectAll,
+      onSelect: onSelectAll
+    }
+  );
+  return items;
+}
+
 // src/admin/bricks/FileExplorerWindow/ExplorerMenuBar.tsx
 import {
-  useEffect as useEffect4,
+  useEffect as useEffect5,
   useId as useId3,
-  useRef as useRef6,
-  useState as useState4
+  useRef as useRef7,
+  useState as useState6
 } from "react";
-import { Fragment as Fragment8, jsx as jsx40, jsxs as jsxs19 } from "react/jsx-runtime";
+import { Fragment as Fragment8, jsx as jsx42, jsxs as jsxs19 } from "react/jsx-runtime";
 function MenuLabel2({ text, accessKey }) {
-  return /* @__PURE__ */ jsx40(Fragment8, { children: underlineAccessKey(text, accessKey) });
-}
-function menuGlyph(kind) {
-  return /* @__PURE__ */ jsx40("span", { className: `menu-popup-glyph ${kind}` });
+  return /* @__PURE__ */ jsx42(Fragment8, { children: underlineAccessKey(text, accessKey) });
 }
 function buildMenus(props) {
   const {
@@ -2566,10 +2983,10 @@ var TOP_LEVEL = [
 function ExplorerMenuBar(props) {
   const { className } = props;
   const menus = buildMenus(props);
-  const rootRef = useRef6(null);
-  const [openMenu, setOpenMenu] = useState4(null);
+  const rootRef = useRef7(null);
+  const [openMenu, setOpenMenu] = useState6(null);
   const baseId = useId3();
-  useEffect4(() => {
+  useEffect5(() => {
     if (!openMenu) {
       return;
     }
@@ -2599,7 +3016,7 @@ function ExplorerMenuBar(props) {
       setOpenMenu(next.id);
     }
   };
-  return /* @__PURE__ */ jsx40(
+  return /* @__PURE__ */ jsx42(
     "div",
     {
       ref: rootRef,
@@ -2621,7 +3038,7 @@ function ExplorerMenuBar(props) {
               }
             },
             children: [
-              /* @__PURE__ */ jsx40(
+              /* @__PURE__ */ jsx42(
                 "button",
                 {
                   type: "button",
@@ -2633,10 +3050,10 @@ function ExplorerMenuBar(props) {
                   onClick: () => {
                     setOpenMenu((current) => current === top.id ? null : top.id);
                   },
-                  children: /* @__PURE__ */ jsx40(MenuLabel2, { text: top.label, accessKey: top.accessKey })
+                  children: /* @__PURE__ */ jsx42(MenuLabel2, { text: top.label, accessKey: top.accessKey })
                 }
               ),
-              expanded ? /* @__PURE__ */ jsx40(
+              expanded ? /* @__PURE__ */ jsx42(
                 MenuPopup,
                 {
                   id: menuId,
@@ -2657,11 +3074,11 @@ function ExplorerMenuBar(props) {
 
 // src/admin/bricks/FileExplorerWindow/ExplorerSplitter.tsx
 import {
-  useCallback as useCallback2,
-  useRef as useRef7,
-  useState as useState5
+  useCallback as useCallback3,
+  useRef as useRef8,
+  useState as useState7
 } from "react";
-import { jsx as jsx41 } from "react/jsx-runtime";
+import { jsx as jsx43 } from "react/jsx-runtime";
 function ExplorerSplitter({
   value,
   onChange,
@@ -2671,11 +3088,11 @@ function ExplorerSplitter({
   className,
   keyboardStep = 8
 }) {
-  const [dragging, setDragging] = useState5(false);
-  const dragRef = useRef7(
+  const [dragging, setDragging] = useState7(false);
+  const dragRef = useRef8(
     null
   );
-  const clamp = useCallback2(
+  const clamp = useCallback3(
     (width) => Math.min(max, Math.max(min, Math.round(width))),
     [min, max]
   );
@@ -2734,7 +3151,7 @@ function ExplorerSplitter({
       onChange(max);
     }
   };
-  return /* @__PURE__ */ jsx41(
+  return /* @__PURE__ */ jsx43(
     "div",
     {
       className: cn("explorer-splitter", dragging && "is-dragging", className),
@@ -2756,7 +3173,7 @@ function ExplorerSplitter({
 }
 
 // src/admin/bricks/FileExplorerWindow/ExplorerToolbar.tsx
-import { jsx as jsx42, jsxs as jsxs20 } from "react/jsx-runtime";
+import { jsx as jsx44, jsxs as jsxs20 } from "react/jsx-runtime";
 var VIEW_TOOLS = [
   { view: "large-icons", label: "Large Icons", className: "large-icons" },
   { view: "list", label: "List", className: "list" },
@@ -2776,7 +3193,7 @@ function ExplorerToolbar({
   className
 }) {
   return /* @__PURE__ */ jsxs20("div", { className: cn("panel explorer-toolbar", className), role: "toolbar", "aria-label": "Explorer", children: [
-    /* @__PURE__ */ jsx42(
+    /* @__PURE__ */ jsx44(
       Button,
       {
         type: "button",
@@ -2786,9 +3203,9 @@ function ExplorerToolbar({
         onClick: onLevelUp
       }
     ),
-    /* @__PURE__ */ jsx42(VerticalBar, {}),
-    /* @__PURE__ */ jsx42(Button, { type: "button", className: "tool cut", "aria-label": "Cut", disabled: !onCut, onClick: onCut }),
-    /* @__PURE__ */ jsx42(
+    /* @__PURE__ */ jsx44(VerticalBar, {}),
+    /* @__PURE__ */ jsx44(Button, { type: "button", className: "tool cut", "aria-label": "Cut", disabled: !onCut, onClick: onCut }),
+    /* @__PURE__ */ jsx44(
       Button,
       {
         type: "button",
@@ -2798,7 +3215,7 @@ function ExplorerToolbar({
         onClick: onCopy
       }
     ),
-    /* @__PURE__ */ jsx42(
+    /* @__PURE__ */ jsx44(
       Button,
       {
         type: "button",
@@ -2808,7 +3225,7 @@ function ExplorerToolbar({
         onClick: onPaste
       }
     ),
-    /* @__PURE__ */ jsx42(
+    /* @__PURE__ */ jsx44(
       Button,
       {
         type: "button",
@@ -2818,7 +3235,7 @@ function ExplorerToolbar({
         onClick: onUndo
       }
     ),
-    /* @__PURE__ */ jsx42(
+    /* @__PURE__ */ jsx44(
       Button,
       {
         type: "button",
@@ -2828,7 +3245,7 @@ function ExplorerToolbar({
         onClick: onDelete
       }
     ),
-    /* @__PURE__ */ jsx42(
+    /* @__PURE__ */ jsx44(
       Button,
       {
         type: "button",
@@ -2838,8 +3255,8 @@ function ExplorerToolbar({
         onClick: onProperties
       }
     ),
-    /* @__PURE__ */ jsx42(VerticalBar, {}),
-    VIEW_TOOLS.map((tool) => /* @__PURE__ */ jsx42(
+    /* @__PURE__ */ jsx44(VerticalBar, {}),
+    VIEW_TOOLS.map((tool) => /* @__PURE__ */ jsx44(
       Button,
       {
         type: "button",
@@ -2854,7 +3271,7 @@ function ExplorerToolbar({
 }
 
 // src/admin/bricks/FileExplorerWindow/FileExplorerWindow.tsx
-import { jsx as jsx43, jsxs as jsxs21 } from "react/jsx-runtime";
+import { jsx as jsx45, jsxs as jsxs21 } from "react/jsx-runtime";
 var DEFAULT_TREE_WIDTH = 200;
 var MIN_TREE_WIDTH = 120;
 var MAX_TREE_WIDTH = 480;
@@ -2869,8 +3286,8 @@ function TreeNodeLabel({
   expanded = false
 }) {
   return /* @__PURE__ */ jsxs21("span", { className: cn("explorer-tree-node", node.disabled && "is-disabled"), children: [
-    /* @__PURE__ */ jsx43("span", { className: cn("explorer-glyph", treeGlyphKind(node, expanded)), "aria-hidden": true }),
-    /* @__PURE__ */ jsx43("span", { className: "tree-view-label", children: node.label })
+    /* @__PURE__ */ jsx45("span", { className: cn("explorer-glyph", treeGlyphKind(node, expanded)), "aria-hidden": true }),
+    /* @__PURE__ */ jsx45("span", { className: "tree-view-label", children: node.label })
   ] });
 }
 function readDraggedIds(event) {
@@ -2880,12 +3297,13 @@ function TreeDropLink({
   node,
   isCurrent,
   onTreeSelect,
+  onTreeContextMenu,
   onItemsDrop,
   children
 }) {
   const droppable = Boolean(onItemsDrop) && isExplorerLocation(node) && !node.disabled;
-  const [dragOver, setDragOver] = useState6(false);
-  return /* @__PURE__ */ jsx43(
+  const [dragOver, setDragOver] = useState8(false);
+  return /* @__PURE__ */ jsx45(
     "a",
     {
       href: "#",
@@ -2896,6 +3314,11 @@ function TreeDropLink({
         event.stopPropagation();
         onTreeSelect?.(node);
       },
+      onContextMenu: onTreeContextMenu ? (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        onTreeContextMenu(node, event);
+      } : void 0,
       onDragEnter: droppable ? (event) => {
         event.preventDefault();
         setDragOver(true);
@@ -2929,17 +3352,18 @@ function ExplorerTreeBranch({
   locationId,
   ancestorIds,
   onTreeSelect,
+  onTreeContextMenu,
   onItemsDrop
 }) {
   const kids = explorerTreeChildren(node);
-  const [open, setOpen] = useState6(node.role === "site" || ancestorIds.has(node.id));
-  useEffect5(() => {
+  const [open, setOpen] = useState8(node.role === "site" || ancestorIds.has(node.id));
+  useEffect6(() => {
     if (ancestorIds.has(node.id)) {
       setOpen(true);
     }
   }, [ancestorIds, node.id]);
   const isCurrent = locationId === node.id;
-  return /* @__PURE__ */ jsx43("li", { children: /* @__PURE__ */ jsxs21("details", { open, children: [
+  return /* @__PURE__ */ jsx45("li", { children: /* @__PURE__ */ jsxs21("details", { open, children: [
     /* @__PURE__ */ jsxs21(
       "summary",
       {
@@ -2948,7 +3372,7 @@ function ExplorerTreeBranch({
           event.preventDefault();
         },
         children: [
-          /* @__PURE__ */ jsx43(
+          /* @__PURE__ */ jsx45(
             TreeToggle,
             {
               expanded: open,
@@ -2959,47 +3383,57 @@ function ExplorerTreeBranch({
               }
             }
           ),
-          node.disabled ? /* @__PURE__ */ jsx43("span", { className: "explorer-tree-leaf is-disabled", "aria-disabled": "true", children: /* @__PURE__ */ jsx43(TreeNodeLabel, { node, expanded: open }) }) : /* @__PURE__ */ jsx43(
+          node.disabled ? /* @__PURE__ */ jsx45("span", { className: "explorer-tree-leaf is-disabled", "aria-disabled": "true", children: /* @__PURE__ */ jsx45(TreeNodeLabel, { node, expanded: open }) }) : /* @__PURE__ */ jsx45(
             TreeDropLink,
             {
               node,
               isCurrent,
               onTreeSelect,
+              onTreeContextMenu,
               onItemsDrop,
-              children: /* @__PURE__ */ jsx43(TreeNodeLabel, { node, expanded: open })
+              children: /* @__PURE__ */ jsx45(TreeNodeLabel, { node, expanded: open })
             }
           )
         ]
       }
     ),
-    /* @__PURE__ */ jsx43("ul", { children: renderTreeNodes(kids, locationId, ancestorIds, onTreeSelect, onItemsDrop) })
+    /* @__PURE__ */ jsx45("ul", { children: renderTreeNodes(
+      kids,
+      locationId,
+      ancestorIds,
+      onTreeSelect,
+      onTreeContextMenu,
+      onItemsDrop
+    ) })
   ] }) });
 }
-function renderTreeNodes(nodes, locationId, ancestorIds, onTreeSelect, onItemsDrop) {
+function renderTreeNodes(nodes, locationId, ancestorIds, onTreeSelect, onTreeContextMenu, onItemsDrop) {
   return nodes.map((node) => {
     const canExpand = isExplorerTreeExpandable(node);
     const isCurrent = locationId === node.id;
     if (canExpand) {
-      return /* @__PURE__ */ jsx43(
+      return /* @__PURE__ */ jsx45(
         ExplorerTreeBranch,
         {
           node,
           locationId,
           ancestorIds,
           onTreeSelect,
+          onTreeContextMenu,
           onItemsDrop
         },
         node.id
       );
     }
-    return /* @__PURE__ */ jsx43("li", { className: cn(node.disabled && "is-disabled"), children: node.disabled ? /* @__PURE__ */ jsx43("span", { className: "explorer-tree-leaf is-disabled", "aria-disabled": "true", children: /* @__PURE__ */ jsx43(TreeNodeLabel, { node }) }) : /* @__PURE__ */ jsx43(
+    return /* @__PURE__ */ jsx45("li", { className: cn(node.disabled && "is-disabled"), children: node.disabled ? /* @__PURE__ */ jsx45("span", { className: "explorer-tree-leaf is-disabled", "aria-disabled": "true", children: /* @__PURE__ */ jsx45(TreeNodeLabel, { node }) }) : /* @__PURE__ */ jsx45(
       TreeDropLink,
       {
         node,
         isCurrent,
         onTreeSelect,
+        onTreeContextMenu,
         onItemsDrop,
-        children: /* @__PURE__ */ jsx43(TreeNodeLabel, { node })
+        children: /* @__PURE__ */ jsx45(TreeNodeLabel, { node })
       }
     ) }, node.id);
   });
@@ -3033,6 +3467,8 @@ function FileExplorerWindow({
   onRename,
   onSelectAll,
   onRefresh,
+  onOpenSettings,
+  onClearSelection,
   statusBarVisible = true,
   onStatusBarToggle,
   onAbout,
@@ -3046,10 +3482,10 @@ function FileExplorerWindow({
   resizable = true,
   ...shell
 }) {
-  const [uncontrolledTreeWidth, setUncontrolledTreeWidth] = useState6(treeWidth);
+  const [uncontrolledTreeWidth, setUncontrolledTreeWidth] = useState8(treeWidth);
   const isTreeWidthControlled = onTreeWidthChange !== void 0;
   const resolvedTreeWidth = isTreeWidthControlled ? treeWidth : uncontrolledTreeWidth;
-  useEffect5(() => {
+  useEffect6(() => {
     if (!isTreeWidthControlled) {
       setUncontrolledTreeWidth(treeWidth);
     }
@@ -3074,6 +3510,62 @@ function FileExplorerWindow({
   );
   const primarySelectedId = selectedIds.length > 0 ? selectedIds[selectedIds.length - 1] : null;
   const selectedItem = findExplorerItem(tree, primarySelectedId) ?? items.find((item) => item.id === primarySelectedId) ?? null;
+  const currentLocation = findExplorerItem(tree, locationId);
+  const { openContextMenu, contextMenu } = useAdminContextMenu();
+  const commandRef = useRef9({ view });
+  commandRef.current = {
+    view,
+    onViewChange,
+    onFileOpen: onOpen && selectedItem ? () => {
+      onOpen(selectedItem);
+    } : void 0,
+    fileOpenDisabled: !selectedItem,
+    onNewFolder,
+    onNewPage,
+    onUploadMedia,
+    onRename,
+    onDelete,
+    onProperties,
+    onCut,
+    onCopy,
+    onPaste,
+    onSelectAll,
+    onRefresh,
+    onOpenSettings: currentLocation?.role === "site" ? onOpenSettings : void 0,
+    statusBarVisible,
+    onStatusBarToggle
+  };
+  const openItemMenu = (event) => {
+    const latest = commandRef.current;
+    openContextMenu(event, explorerItemContextMenu(latest), "Item");
+  };
+  const openBackgroundMenu = (event) => {
+    openContextMenu(
+      event,
+      explorerBackgroundContextMenu(commandRef.current),
+      "Folder"
+    );
+  };
+  const handleItemContextMenu = (item, event) => {
+    if (!selectedIds.includes(item.id)) {
+      flushSync(() => {
+        onSelect?.(item, { ctrlKey: false, metaKey: false, shiftKey: false });
+      });
+    }
+    openItemMenu(event);
+  };
+  const handlePaneContextMenu = (event) => {
+    flushSync(() => {
+      onClearSelection?.();
+    });
+    openBackgroundMenu(event);
+  };
+  const handleTreeContextMenu = (node, event) => {
+    flushSync(() => {
+      onTreeSelect?.(node);
+    });
+    openBackgroundMenu(event);
+  };
   const onContentHostDragOver = (event) => {
     if (!onOsFilesDrop || !dataTransferHasOsFiles(event.dataTransfer) || isExplorerInternalDrag()) {
       return;
@@ -3095,104 +3587,131 @@ function FileExplorerWindow({
     }
     onOsFilesDrop(Array.from(list), null);
   };
-  return /* @__PURE__ */ jsx43(
+  return /* @__PURE__ */ jsxs21(
     PaneWindowShell,
     {
       className: cn("w-window-xl file-explorer-window", className),
       resizable,
       ...shell,
-      children: /* @__PURE__ */ jsxs21("div", { className: "window-pane explorer-panel-layout", style: paneStyle, children: [
-        /* @__PURE__ */ jsx43(
-          ExplorerMenuBar,
-          {
-            view,
-            onViewChange,
-            onFileOpen: onOpen ? () => {
-              if (selectedItem) {
-                onOpen(selectedItem);
-              }
-            } : void 0,
-            fileOpenDisabled: !selectedItem,
-            onNewFolder,
-            onNewPage,
-            onUploadMedia,
-            onRename,
-            onDelete,
-            onProperties,
-            onClose,
-            onUndo,
-            onCut,
-            onCopy,
-            onPaste,
-            onSelectAll,
-            onRefresh,
-            statusBarVisible,
-            onStatusBarToggle,
-            onAbout
-          }
-        ),
-        /* @__PURE__ */ jsx43("div", { className: "explorer-chrome-separator", role: "separator" }),
-        /* @__PURE__ */ jsx43(
-          ExplorerToolbar,
-          {
-            view,
-            onViewChange,
-            onLevelUp,
-            levelUpDisabled,
-            onCut,
-            onCopy,
-            onPaste,
-            onUndo,
-            onDelete,
-            onProperties
-          }
-        ),
-        /* @__PURE__ */ jsxs21("div", { className: "explorer-split", children: [
-          /* @__PURE__ */ jsx43(FieldBorder, { scrollable: true, className: "panel explorer-tree", style: treeStyle, children: /* @__PURE__ */ jsx43("div", { className: "explorer-tree-inner", children: /* @__PURE__ */ jsx43(TreeView, { children: renderTreeNodes(tree, locationId, ancestorIds, onTreeSelect, onItemsDrop) }) }) }),
-          treePaneResizable ? /* @__PURE__ */ jsx43(
-            ExplorerSplitter,
+      children: [
+        /* @__PURE__ */ jsxs21("div", { className: "window-pane explorer-panel-layout", style: paneStyle, children: [
+          /* @__PURE__ */ jsx45(
+            ExplorerMenuBar,
             {
-              value: resolvedTreeWidth,
-              onChange: setTreeWidth,
-              min: minTreeWidth,
-              max: maxTreeWidth
+              view,
+              onViewChange,
+              onFileOpen: onOpen ? () => {
+                if (selectedItem) {
+                  onOpen(selectedItem);
+                }
+              } : void 0,
+              fileOpenDisabled: !selectedItem,
+              onNewFolder,
+              onNewPage,
+              onUploadMedia,
+              onRename,
+              onDelete,
+              onProperties,
+              onClose,
+              onUndo,
+              onCut,
+              onCopy,
+              onPaste,
+              onSelectAll,
+              onRefresh,
+              statusBarVisible,
+              onStatusBarToggle,
+              onAbout
             }
-          ) : /* @__PURE__ */ jsx43("div", { className: "explorer-splitter is-static", "aria-hidden": true }),
-          /* @__PURE__ */ jsxs21(
-            FieldBorder,
+          ),
+          /* @__PURE__ */ jsx45("div", { className: "explorer-chrome-separator", role: "separator" }),
+          /* @__PURE__ */ jsx45(
+            ExplorerToolbar,
             {
-              className: "panel explorer-content-host",
-              ...onOsFilesDrop ? {
-                "data-media-upload-dropzone": "true",
-                onDragOver: onContentHostDragOver,
-                onDrop: onContentHostDrop
-              } : {},
-              children: [
-                mediaUploadNotice ? /* @__PURE__ */ jsx43("div", { className: "explorer-media-notice", role: "status", children: /* @__PURE__ */ jsx43("span", { className: "explorer-media-notice-text", children: "Drag and drop media files from your computer" }) }) : null,
-                /* @__PURE__ */ jsx43(Scrollable, { className: "explorer-content", children: /* @__PURE__ */ jsx43(
-                  ExplorerContent,
-                  {
-                    view,
-                    items,
-                    selectedIds,
-                    cutItemIds,
-                    onSelect,
-                    onOpen,
-                    onItemsDrop,
-                    onOsFilesDrop
+              view,
+              onViewChange,
+              onLevelUp,
+              levelUpDisabled,
+              onCut,
+              onCopy,
+              onPaste,
+              onUndo,
+              onDelete,
+              onProperties
+            }
+          ),
+          /* @__PURE__ */ jsxs21("div", { className: "explorer-split", children: [
+            /* @__PURE__ */ jsx45(
+              FieldBorder,
+              {
+                scrollable: true,
+                className: "panel explorer-tree",
+                style: treeStyle,
+                onContextMenu: (event) => {
+                  const target = event.target;
+                  if (target.closest("a, .explorer-tree-leaf")) {
+                    return;
                   }
-                ) })
-              ]
-            }
-          )
-        ] })
-      ] })
+                  handlePaneContextMenu(event);
+                },
+                children: /* @__PURE__ */ jsx45("div", { className: "explorer-tree-inner", children: /* @__PURE__ */ jsx45(TreeView, { children: renderTreeNodes(
+                  tree,
+                  locationId,
+                  ancestorIds,
+                  onTreeSelect,
+                  handleTreeContextMenu,
+                  onItemsDrop
+                ) }) })
+              }
+            ),
+            treePaneResizable ? /* @__PURE__ */ jsx45(
+              ExplorerSplitter,
+              {
+                value: resolvedTreeWidth,
+                onChange: setTreeWidth,
+                min: minTreeWidth,
+                max: maxTreeWidth
+              }
+            ) : /* @__PURE__ */ jsx45("div", { className: "explorer-splitter is-static", "aria-hidden": true }),
+            /* @__PURE__ */ jsxs21(
+              FieldBorder,
+              {
+                className: "panel explorer-content-host",
+                ...onOsFilesDrop ? {
+                  "data-media-upload-dropzone": "true",
+                  onDragOver: onContentHostDragOver,
+                  onDrop: onContentHostDrop
+                } : {},
+                children: [
+                  mediaUploadNotice ? /* @__PURE__ */ jsx45("div", { className: "explorer-media-notice", role: "status", children: /* @__PURE__ */ jsx45("span", { className: "explorer-media-notice-text", children: "Drag and drop media files from your computer" }) }) : null,
+                  /* @__PURE__ */ jsx45(Scrollable, { className: "explorer-content", children: /* @__PURE__ */ jsx45(
+                    ExplorerContent,
+                    {
+                      view,
+                      items,
+                      selectedIds,
+                      cutItemIds,
+                      onSelect,
+                      onOpen,
+                      onItemsDrop,
+                      onOsFilesDrop,
+                      onItemContextMenu: handleItemContextMenu,
+                      onPaneContextMenu: handlePaneContextMenu
+                    }
+                  ) })
+                ]
+              }
+            )
+          ] })
+        ] }),
+        contextMenu
+      ]
     }
   );
 }
 
 // src/admin/bricks/FileExplorerWindow/ExplorerPropertiesDialog.tsx
-import { useEffect as useEffect6, useState as useState7 } from "react";
+import { useEffect as useEffect7, useState as useState9 } from "react";
 
 // src/admin/bricks/FileExplorerWindow/explorerApi.ts
 var NODE_ID = /^node-(\d+)$/;
@@ -3213,7 +3732,7 @@ function slugifyExplorerTitle(title) {
   return slug || "untitled";
 }
 function mapApiExplorerForest(items) {
-  return items.map(mapApiExplorerItem);
+  return items.filter((item) => item.role !== "settings").map(mapApiExplorerItem);
 }
 function mapApiExplorerItem(item) {
   return {
@@ -3268,7 +3787,7 @@ function isUnderMediaLibrary(forest, itemId, findParent) {
 }
 
 // src/admin/bricks/FileExplorerWindow/ExplorerPropertiesDialog.tsx
-import { jsx as jsx44, jsxs as jsxs22 } from "react/jsx-runtime";
+import { jsx as jsx46, jsxs as jsxs22 } from "react/jsx-runtime";
 function canEditNodePublication(item) {
   const ref = parseExplorerEntityId(item.id);
   if (ref?.type !== "node") {
@@ -3287,22 +3806,22 @@ function ExplorerPropertiesDialog({
 }) {
   const sizeLabel = formatExplorerSize(item.sizeBytes) || "\u2014";
   const showPublication = canEditNodePublication(item);
-  const [publication, setPublication] = useState7(
+  const [publication, setPublication] = useState9(
     item.publication ?? "draft"
   );
-  useEffect6(() => {
+  useEffect7(() => {
     setPublication(item.publication ?? "draft");
   }, [item.id, item.publication]);
   const publicationDirty = publication !== (item.publication ?? "draft");
   const editable = Boolean(canEditPublication && onSavePublication && showPublication);
-  return /* @__PURE__ */ jsx44(
+  return /* @__PURE__ */ jsx46(
     DialogWindow,
     {
       className: cn("explorer-properties-dialog", className),
       title: `${item.label} Properties`,
-      titleBarControls: /* @__PURE__ */ jsx44(TitleBarControls, { children: /* @__PURE__ */ jsx44(TitleBarControl, { action: "Close", onClick: onClose }) }),
+      titleBarControls: /* @__PURE__ */ jsx46(TitleBarControls, { children: /* @__PURE__ */ jsx46(TitleBarControl, { action: "Close", onClick: onClose }) }),
       actions: /* @__PURE__ */ jsxs22(FieldRow, { className: "justify-end", children: [
-        editable ? /* @__PURE__ */ jsx44(
+        editable ? /* @__PURE__ */ jsx46(
           Button,
           {
             type: "button",
@@ -3318,34 +3837,34 @@ function ExplorerPropertiesDialog({
             },
             children: "OK"
           }
-        ) : /* @__PURE__ */ jsx44(Button, { type: "button", isDefault: true, accessKey: "o", onClick: onClose, children: "OK" }),
-        /* @__PURE__ */ jsx44(Button, { type: "button", accessKey: "c", onClick: onClose, disabled: savingPublication, children: "Cancel" })
+        ) : /* @__PURE__ */ jsx46(Button, { type: "button", isDefault: true, accessKey: "o", onClick: onClose, children: "OK" }),
+        /* @__PURE__ */ jsx46(Button, { type: "button", accessKey: "c", onClick: onClose, disabled: savingPublication, children: "Cancel" })
       ] }),
       children: /* @__PURE__ */ jsxs22("div", { className: "explorer-properties", children: [
         /* @__PURE__ */ jsxs22("div", { className: "explorer-properties-identity", children: [
-          /* @__PURE__ */ jsx44("span", { className: cn("explorer-glyph", item.kind), "aria-hidden": true }),
-          /* @__PURE__ */ jsx44("span", { className: "explorer-properties-name", children: item.label })
+          /* @__PURE__ */ jsx46("span", { className: cn("explorer-glyph", item.kind), "aria-hidden": true }),
+          /* @__PURE__ */ jsx46("span", { className: "explorer-properties-name", children: item.label })
         ] }),
         /* @__PURE__ */ jsxs22("dl", { className: "explorer-properties-list", children: [
           /* @__PURE__ */ jsxs22("div", { children: [
-            /* @__PURE__ */ jsx44("dt", { children: "Type:" }),
-            /* @__PURE__ */ jsx44("dd", { children: item.typeLabel ?? "\u2014" })
+            /* @__PURE__ */ jsx46("dt", { children: "Type:" }),
+            /* @__PURE__ */ jsx46("dd", { children: item.typeLabel ?? "\u2014" })
           ] }),
           /* @__PURE__ */ jsxs22("div", { children: [
-            /* @__PURE__ */ jsx44("dt", { children: "Location:" }),
-            /* @__PURE__ */ jsx44("dd", { children: parentLabel ?? "\u2014" })
+            /* @__PURE__ */ jsx46("dt", { children: "Location:" }),
+            /* @__PURE__ */ jsx46("dd", { children: parentLabel ?? "\u2014" })
           ] }),
           /* @__PURE__ */ jsxs22("div", { children: [
-            /* @__PURE__ */ jsx44("dt", { children: "Size:" }),
-            /* @__PURE__ */ jsx44("dd", { children: sizeLabel })
+            /* @__PURE__ */ jsx46("dt", { children: "Size:" }),
+            /* @__PURE__ */ jsx46("dd", { children: sizeLabel })
           ] }),
           /* @__PURE__ */ jsxs22("div", { children: [
-            /* @__PURE__ */ jsx44("dt", { children: "Modified:" }),
-            /* @__PURE__ */ jsx44("dd", { children: item.modifiedAt ?? "\u2014" })
+            /* @__PURE__ */ jsx46("dt", { children: "Modified:" }),
+            /* @__PURE__ */ jsx46("dd", { children: item.modifiedAt ?? "\u2014" })
           ] }),
           showPublication ? /* @__PURE__ */ jsxs22("div", { children: [
-            /* @__PURE__ */ jsx44("dt", { children: /* @__PURE__ */ jsx44("label", { htmlFor: "wh-explorer-publication", children: "Publication:" }) }),
-            /* @__PURE__ */ jsx44("dd", { children: editable ? /* @__PURE__ */ jsxs22("div", { className: "explorer-properties-publication", children: [
+            /* @__PURE__ */ jsx46("dt", { children: /* @__PURE__ */ jsx46("label", { htmlFor: "wh-explorer-publication", children: "Publication:" }) }),
+            /* @__PURE__ */ jsx46("dd", { children: editable ? /* @__PURE__ */ jsxs22("div", { className: "explorer-properties-publication", children: [
               /* @__PURE__ */ jsxs22(
                 Select,
                 {
@@ -3354,13 +3873,13 @@ function ExplorerPropertiesDialog({
                   disabled: savingPublication,
                   onChange: (event) => setPublication(event.target.value),
                   children: [
-                    /* @__PURE__ */ jsx44("option", { value: "draft", children: "Draft" }),
-                    /* @__PURE__ */ jsx44("option", { value: "published", children: "Published" }),
-                    /* @__PURE__ */ jsx44("option", { value: "scheduled", children: "Scheduled" })
+                    /* @__PURE__ */ jsx46("option", { value: "draft", children: "Draft" }),
+                    /* @__PURE__ */ jsx46("option", { value: "published", children: "Published" }),
+                    /* @__PURE__ */ jsx46("option", { value: "scheduled", children: "Scheduled" })
                   ]
                 }
               ),
-              publication === "published" ? /* @__PURE__ */ jsx44(
+              publication === "published" ? /* @__PURE__ */ jsx46(
                 Button,
                 {
                   type: "button",
@@ -3368,7 +3887,7 @@ function ExplorerPropertiesDialog({
                   onClick: () => onSavePublication?.("draft"),
                   children: "Unpublish"
                 }
-              ) : /* @__PURE__ */ jsx44(
+              ) : /* @__PURE__ */ jsx46(
                 Button,
                 {
                   type: "button",
@@ -3386,11 +3905,11 @@ function ExplorerPropertiesDialog({
 }
 
 // src/admin/bricks/FileExplorerWindow/SiteFileExplorer.tsx
-import { useCallback as useCallback3, useEffect as useEffect7, useMemo as useMemo3, useRef as useRef8, useState as useState9 } from "react";
+import { useCallback as useCallback4, useEffect as useEffect8, useMemo as useMemo3, useRef as useRef10, useState as useState11 } from "react";
 
 // src/admin/bricks/FileExplorerWindow/ExplorerPromptDialog.tsx
-import { useId as useId4, useState as useState8 } from "react";
-import { jsx as jsx45, jsxs as jsxs23 } from "react/jsx-runtime";
+import { useId as useId4, useState as useState10 } from "react";
+import { jsx as jsx47, jsxs as jsxs23 } from "react/jsx-runtime";
 function ExplorerPromptDialog({
   title,
   label,
@@ -3401,7 +3920,7 @@ function ExplorerPromptDialog({
   onCancel
 }) {
   const inputId = useId4();
-  const [value, setValue] = useState8(initialValue);
+  const [value, setValue] = useState10(initialValue);
   const submit = () => {
     const trimmed = value.trim();
     if (!trimmed) {
@@ -3409,18 +3928,18 @@ function ExplorerPromptDialog({
     }
     onConfirm(trimmed);
   };
-  return /* @__PURE__ */ jsx45(DesktopModal, { children: /* @__PURE__ */ jsx45(
+  return /* @__PURE__ */ jsx47(DesktopModal, { children: /* @__PURE__ */ jsx47(
     DialogWindow,
     {
       className: "explorer-prompt-dialog",
       title,
       titleIcon,
-      titleBarControls: /* @__PURE__ */ jsx45(TitleBarControls, { children: /* @__PURE__ */ jsx45(TitleBarControl, { action: "Close", onClick: onCancel }) }),
+      titleBarControls: /* @__PURE__ */ jsx47(TitleBarControls, { children: /* @__PURE__ */ jsx47(TitleBarControl, { action: "Close", onClick: onCancel }) }),
       actions: /* @__PURE__ */ jsxs23(FieldRow, { className: "justify-end", children: [
-        /* @__PURE__ */ jsx45(Button, { type: "button", onClick: submit, children: confirmLabel }),
-        /* @__PURE__ */ jsx45(Button, { type: "button", onClick: onCancel, children: "Cancel" })
+        /* @__PURE__ */ jsx47(Button, { type: "button", onClick: submit, children: confirmLabel }),
+        /* @__PURE__ */ jsx47(Button, { type: "button", onClick: onCancel, children: "Cancel" })
       ] }),
-      children: /* @__PURE__ */ jsx45(FieldRow, { children: /* @__PURE__ */ jsx45(
+      children: /* @__PURE__ */ jsx47(FieldRow, { children: /* @__PURE__ */ jsx47(
         TextBox,
         {
           id: inputId,
@@ -3594,14 +4113,6 @@ var EXPLORER_FIXTURE_TREE = [
         modifiedAt: "3/11/26 9:00 AM"
       }
     ]
-  },
-  {
-    id: "settings",
-    label: "Settings",
-    kind: "settings",
-    role: "settings",
-    typeLabel: "Settings",
-    expandable: false
   }
 ];
 var EXPLORER_FIXTURE_ITEMS = EXPLORER_FIXTURE_TREE.find((n3) => n3.id === "site-acme")?.children ?? [];
@@ -3632,14 +4143,6 @@ function buildEmptySiteExplorerTree(site) {
       typeLabel: "Recycle Bin",
       expandable: false,
       children: []
-    },
-    {
-      id: `${prefix}-settings`,
-      label: "Settings",
-      kind: "settings",
-      role: "settings",
-      typeLabel: "Settings",
-      expandable: false
     }
   ];
 }
@@ -3650,7 +4153,7 @@ function buildDemoSiteExplorerTree(site) {
     id: `${path}/${node.id}`,
     children: node.children ? remap(node.children, `${path}/${node.id}`) : void 0
   }));
-  const [siteRoot, media, trash, settings] = EXPLORER_FIXTURE_TREE;
+  const [siteRoot, media, trash] = EXPLORER_FIXTURE_TREE;
   return [
     {
       ...siteRoot,
@@ -3668,10 +4171,6 @@ function buildDemoSiteExplorerTree(site) {
       ...trash,
       id: `${prefix}-trash`,
       children: trash.children ? remap(trash.children, `${prefix}-trash`) : []
-    },
-    {
-      ...settings,
-      id: `${prefix}-settings`
     }
   ];
 }
@@ -4090,7 +4589,7 @@ function filterAllowedMediaUploads(files) {
 }
 
 // src/admin/bricks/FileExplorerWindow/SiteFileExplorer.tsx
-import { jsx as jsx46, jsxs as jsxs24 } from "react/jsx-runtime";
+import { jsx as jsx48, jsxs as jsxs24 } from "react/jsx-runtime";
 function SiteFileExplorer({
   tree: treeProp,
   api,
@@ -4116,22 +4615,22 @@ function SiteFileExplorer({
   };
   const fallbackTree = treeProp ?? buildEmptySiteExplorerTree(siteIdentity);
   const rootId = initialLocationId ?? fallbackTree[0]?.id ?? "";
-  const [forest, setForest] = useState9(() => cloneExplorerForest(fallbackTree));
-  const [view, setView] = useState9("large-icons");
-  const [locationId, setLocationId] = useState9(rootId);
-  const [selectedIds, setSelectedIds] = useState9([]);
-  const [selectionAnchorId, setSelectionAnchorId] = useState9(null);
-  const [statusBarVisible, setStatusBarVisible] = useState9(true);
-  const [clipboard, setClipboard] = useState9(null);
-  const [undoEntry, setUndoEntry] = useState9(null);
-  const [softDeleteUndo, setSoftDeleteUndo] = useState9(null);
-  const [propertiesItem, setPropertiesItem] = useState9(null);
-  const [propertiesSaving, setPropertiesSaving] = useState9(false);
-  const [errorMessage, setErrorMessage] = useState9(null);
-  const [deleteConfirmMessage, setDeleteConfirmMessage] = useState9(null);
-  const [busy, setBusy] = useState9(false);
-  const [prompt, setPrompt] = useState9(null);
-  const uploadInputRef = useRef8(null);
+  const [forest, setForest] = useState11(() => cloneExplorerForest(fallbackTree));
+  const [view, setView] = useState11("large-icons");
+  const [locationId, setLocationId] = useState11(rootId);
+  const [selectedIds, setSelectedIds] = useState11([]);
+  const [selectionAnchorId, setSelectionAnchorId] = useState11(null);
+  const [statusBarVisible, setStatusBarVisible] = useState11(true);
+  const [clipboard, setClipboard] = useState11(null);
+  const [undoEntry, setUndoEntry] = useState11(null);
+  const [softDeleteUndo, setSoftDeleteUndo] = useState11(null);
+  const [propertiesItem, setPropertiesItem] = useState11(null);
+  const [propertiesSaving, setPropertiesSaving] = useState11(false);
+  const [errorMessage, setErrorMessage] = useState11(null);
+  const [deleteConfirmMessage, setDeleteConfirmMessage] = useState11(null);
+  const [busy, setBusy] = useState11(false);
+  const [prompt, setPrompt] = useState11(null);
+  const uploadInputRef = useRef10(null);
   const location = useMemo3(() => findExplorerItem(forest, locationId), [forest, locationId]);
   const items = useMemo3(() => explorerContentItems(location), [location]);
   const parent = useMemo3(() => findExplorerParent(forest, locationId), [forest, locationId]);
@@ -4178,7 +4677,7 @@ function SiteFileExplorer({
     setSelectedIds([]);
     setSelectionAnchorId(null);
   };
-  const reloadForest = useCallback3(async () => {
+  const reloadForest = useCallback4(async () => {
     if (!api || siteId == null) {
       return false;
     }
@@ -4197,7 +4696,7 @@ function SiteFileExplorer({
     });
     return true;
   }, [api, siteId]);
-  useEffect7(() => {
+  useEffect8(() => {
     if (!live) {
       return;
     }
@@ -4213,7 +4712,7 @@ function SiteFileExplorer({
       cancelled = true;
     };
   }, [live, reloadForest]);
-  useEffect7(() => {
+  useEffect8(() => {
     if (!live || forestRefreshKey <= 0) {
       return;
     }
@@ -4315,10 +4814,6 @@ function SiteFileExplorer({
     void uploadMediaFiles(files, folderNodeId);
   };
   const handleOpen = (item) => {
-    if (item.role === "settings") {
-      onOpenSiteSettings?.();
-      return;
-    }
     if (isExplorerDocument(item)) {
       onOpenDocument?.(item);
       return;
@@ -4326,10 +4821,6 @@ function SiteFileExplorer({
     goToLocation(item);
   };
   const goToLocation = (item) => {
-    if (item.role === "settings") {
-      onOpenSiteSettings?.();
-      return;
-    }
     if (item.disabled || !isExplorerLocation(item)) {
       return;
     }
@@ -4805,7 +5296,7 @@ function SiteFileExplorer({
   const canUndo = live ? softDeleteUndo != null : undoEntry != null;
   const copyHandler = canCopy ? handleCopy : void 0;
   return /* @__PURE__ */ jsxs24("div", { className: "site-file-explorer", children: [
-    /* @__PURE__ */ jsx46(
+    /* @__PURE__ */ jsx48(
       FileExplorerWindow,
       {
         title,
@@ -4844,6 +5335,15 @@ function SiteFileExplorer({
         onUploadMedia: live && canCreate && locationIsMediaTree ? handleUploadMediaClick : void 0,
         onRename: live && canRename ? () => setPrompt("rename") : void 0,
         onSelectAll: canSelectAll ? handleSelectAll : void 0,
+        onClearSelection: clearSelection,
+        onOpenSettings: onOpenSiteSettings,
+        onRefresh: () => {
+          if (live) {
+            void reloadForest();
+            return;
+          }
+          setForest(cloneExplorerForest(fallbackTree));
+        },
         onProperties: canProperties ? () => {
           if (primarySelected) {
             setPropertiesItem(primarySelected);
@@ -4852,18 +5352,18 @@ function SiteFileExplorer({
         statusBarVisible,
         onStatusBarToggle: () => setStatusBarVisible((value) => !value),
         titleBarControls: /* @__PURE__ */ jsxs24(TitleBarControls, { children: [
-          /* @__PURE__ */ jsx46(TitleBarControl, { action: "Minimize", onClick: onMinimize }),
-          resizable ? /* @__PURE__ */ jsx46(TitleBarControl, { action: maximizeAction, onClick: onMaximize }) : null,
-          /* @__PURE__ */ jsx46(TitleBarControl, { action: "Close", onClick: onClose })
+          /* @__PURE__ */ jsx48(TitleBarControl, { action: "Minimize", onClick: onMinimize }),
+          resizable ? /* @__PURE__ */ jsx48(TitleBarControl, { action: maximizeAction, onClick: onMaximize }) : null,
+          /* @__PURE__ */ jsx48(TitleBarControl, { action: "Close", onClick: onClose })
         ] }),
         statusBar: statusBarVisible ? /* @__PURE__ */ jsxs24(StatusBar, { children: [
-          /* @__PURE__ */ jsx46(StatusBarField, { children: statusCountLabel }),
-          /* @__PURE__ */ jsx46(StatusBarField, { className: "description", children: statusItem?.typeLabel ?? "" }),
-          /* @__PURE__ */ jsx46(StatusBarField, {})
+          /* @__PURE__ */ jsx48(StatusBarField, { children: statusCountLabel }),
+          /* @__PURE__ */ jsx48(StatusBarField, { className: "description", children: statusItem?.typeLabel ?? "" }),
+          /* @__PURE__ */ jsx48(StatusBarField, {})
         ] }) : void 0
       }
     ),
-    propertiesItem ? /* @__PURE__ */ jsx46(DesktopModal, { children: /* @__PURE__ */ jsx46(
+    propertiesItem ? /* @__PURE__ */ jsx48(DesktopModal, { children: /* @__PURE__ */ jsx48(
       ExplorerPropertiesDialog,
       {
         item: propertiesItem,
@@ -4876,7 +5376,7 @@ function SiteFileExplorer({
         onClose: () => setPropertiesItem(null)
       }
     ) }) : null,
-    prompt ? /* @__PURE__ */ jsx46(
+    prompt ? /* @__PURE__ */ jsx48(
       ExplorerPromptDialog,
       {
         title: prompt === "new-folder" ? "New Folder" : prompt === "new-page" ? "New Page" : "Rename",
@@ -4890,7 +5390,7 @@ function SiteFileExplorer({
         }
       }
     ) : null,
-    errorMessage ? /* @__PURE__ */ jsx46(DesktopModal, { children: /* @__PURE__ */ jsx46(
+    errorMessage ? /* @__PURE__ */ jsx48(DesktopModal, { children: /* @__PURE__ */ jsx48(
       MessageDialog,
       {
         type: "error",
@@ -4899,7 +5399,7 @@ function SiteFileExplorer({
         onClose: () => setErrorMessage(null)
       }
     ) }) : null,
-    deleteConfirmMessage ? /* @__PURE__ */ jsx46(DesktopModal, { children: /* @__PURE__ */ jsx46(
+    deleteConfirmMessage ? /* @__PURE__ */ jsx48(DesktopModal, { children: /* @__PURE__ */ jsx48(
       MessageDialog,
       {
         type: "question",
@@ -4914,7 +5414,7 @@ function SiteFileExplorer({
         }
       }
     ) }) : null,
-    /* @__PURE__ */ jsx46(
+    /* @__PURE__ */ jsx48(
       "input",
       {
         ref: uploadInputRef,
@@ -4977,10 +5477,10 @@ async function createMediaRefLink(api, siteId, mediaAssetId, label, parentId) {
 }
 
 // src/admin/bricks/FileExplorerWindow/useBlockOsFileWindowNavigation.ts
-import { useEffect as useEffect8 } from "react";
+import { useEffect as useEffect9 } from "react";
 var MEDIA_UPLOAD_DROPZONE_ATTR = "data-media-upload-dropzone";
 function useBlockOsFileWindowNavigation() {
-  useEffect8(() => {
+  useEffect9(() => {
     const isOsFileDrag = (event) => dataTransferHasOsFiles(event.dataTransfer) && !isExplorerInternalDrag();
     const inMediaDropzone = (event) => {
       const node = event.target;
@@ -20232,9 +20732,9 @@ var tokenizeRawText2 = mod2.tokenizeRawText;
 var unmountSlotContainer2 = mod2.unmountSlotContainer;
 
 // node_modules/@lexical/react/dist/LexicalComposer.dev.mjs
-import { useLayoutEffect as useLayoutEffect3, useEffect as useEffect9, useMemo as useMemo4 } from "react";
-import { jsx as jsx47 } from "react/jsx-runtime";
-var useLayoutEffectImpl = CAN_USE_DOM2 ? useLayoutEffect3 : useEffect9;
+import { useLayoutEffect as useLayoutEffect4, useEffect as useEffect10, useMemo as useMemo4 } from "react";
+import { jsx as jsx49 } from "react/jsx-runtime";
+var useLayoutEffectImpl = CAN_USE_DOM2 ? useLayoutEffect4 : useEffect10;
 var HISTORY_MERGE_OPTIONS = {
   tag: HISTORY_MERGE_TAG2
 };
@@ -20277,7 +20777,7 @@ function LexicalComposer({
     const [editor] = composerContext;
     editor.setEditable(isEditable !== void 0 ? isEditable : true);
   }, []);
-  return /* @__PURE__ */ jsx47(LexicalComposerContext2.Provider, {
+  return /* @__PURE__ */ jsx49(LexicalComposerContext2.Provider, {
     value: composerContext,
     children
   });
@@ -20337,13 +20837,13 @@ var useLexicalEditable_dev_exports = {};
 __export(useLexicalEditable_dev_exports, {
   useLexicalEditable: () => useLexicalEditable
 });
-import { useLayoutEffect as useLayoutEffect4, useEffect as useEffect10, useMemo as useMemo5, useState as useState10, useRef as useRef9 } from "react";
-var useLayoutEffectImpl2 = CAN_USE_DOM2 ? useLayoutEffect4 : useEffect10;
+import { useLayoutEffect as useLayoutEffect5, useEffect as useEffect11, useMemo as useMemo5, useState as useState12, useRef as useRef11 } from "react";
+var useLayoutEffectImpl2 = CAN_USE_DOM2 ? useLayoutEffect5 : useEffect11;
 function useLexicalSubscription(subscription2) {
   const [editor] = useLexicalComposerContext2();
   const initializedSubscription = useMemo5(() => subscription2(editor), [editor, subscription2]);
-  const [value, setValue] = useState10(() => initializedSubscription.initialValueFn());
-  const valueRef = useRef9(value);
+  const [value, setValue] = useState12(() => initializedSubscription.initialValueFn());
+  const valueRef = useRef11(value);
   useLayoutEffectImpl2(() => {
     const {
       initialValueFn,
@@ -24397,9 +24897,9 @@ var mod8 = true ? LexicalReactProviderExtension_dev_exports : LexicalReactProvid
 var ReactProviderExtension2 = mod8.ReactProviderExtension;
 
 // node_modules/@lexical/react/dist/LexicalRichTextPlugin.dev.mjs
-import { useLayoutEffect as useLayoutEffect5, useEffect as useEffect11, useState as useState11, useMemo as useMemo6, Suspense } from "react";
-import { flushSync, createPortal as createPortal2 } from "react-dom";
-import { jsx as jsx48, jsxs as jsxs25, Fragment as Fragment9 } from "react/jsx-runtime";
+import { useLayoutEffect as useLayoutEffect6, useEffect as useEffect12, useState as useState13, useMemo as useMemo6, Suspense } from "react";
+import { flushSync as flushSync2, createPortal as createPortal3 } from "react-dom";
+import { jsx as jsx50, jsxs as jsxs25, Fragment as Fragment9 } from "react/jsx-runtime";
 
 // node_modules/@lexical/text/dist/LexicalText.dev.mjs
 var LexicalText_dev_exports = {};
@@ -28971,17 +29471,17 @@ var registerRichText2 = mod13.registerRichText;
 function formatDevErrorMessage9(message) {
   throw new Error(message);
 }
-var useLayoutEffectImpl3 = CAN_USE_DOM2 ? useLayoutEffect5 : useEffect11;
+var useLayoutEffectImpl3 = CAN_USE_DOM2 ? useLayoutEffect6 : useEffect12;
 function useDecorators(editor, ErrorBoundary2) {
-  const [decorators, setDecorators] = useState11(() => editor.getDecorators());
+  const [decorators, setDecorators] = useState13(() => editor.getDecorators());
   useLayoutEffectImpl3(() => {
     return editor.registerDecoratorListener((nextDecorators) => {
-      flushSync(() => {
+      flushSync2(() => {
         setDecorators(nextDecorators);
       });
     });
   }, [editor]);
-  useEffect11(() => {
+  useEffect12(() => {
     setDecorators(editor.getDecorators());
   }, [editor]);
   return useMemo6(() => {
@@ -28989,16 +29489,16 @@ function useDecorators(editor, ErrorBoundary2) {
     const decoratorKeys = Object.keys(decorators);
     for (let i3 = 0; i3 < decoratorKeys.length; i3++) {
       const nodeKey = decoratorKeys[i3];
-      const reactDecorator = /* @__PURE__ */ jsx48(ErrorBoundary2, {
+      const reactDecorator = /* @__PURE__ */ jsx50(ErrorBoundary2, {
         onError: (e3) => editor._onError(e3),
-        children: /* @__PURE__ */ jsx48(Suspense, {
+        children: /* @__PURE__ */ jsx50(Suspense, {
           fallback: null,
           children: decorators[nodeKey]
         })
       });
       const element = editor.getElementByKey(nodeKey);
       if (element !== null) {
-        decoratedPortals.push(/* @__PURE__ */ createPortal2(reactDecorator, element, nodeKey));
+        decoratedPortals.push(/* @__PURE__ */ createPortal3(reactDecorator, element, nodeKey));
       }
     }
     return decoratedPortals;
@@ -29026,7 +29526,7 @@ function LegacyDecorators({
   editor,
   ErrorBoundary: ErrorBoundary2
 }) {
-  return isUsingReactExtension(editor) ? null : /* @__PURE__ */ jsx48(Decorators, {
+  return isUsingReactExtension(editor) ? null : /* @__PURE__ */ jsx50(Decorators, {
     editor,
     ErrorBoundary: ErrorBoundary2
   });
@@ -29036,7 +29536,7 @@ function canShowPlaceholderFromCurrentEditorState(editor) {
   return currentCanShowPlaceholder;
 }
 function useCanShowPlaceholder(editor) {
-  const [canShowPlaceholder, setCanShowPlaceholder] = useState11(() => canShowPlaceholderFromCurrentEditorState(editor));
+  const [canShowPlaceholder, setCanShowPlaceholder] = useState13(() => canShowPlaceholderFromCurrentEditorState(editor));
   useLayoutEffectImpl3(() => {
     function resetCanShowPlaceholder() {
       const currentCanShowPlaceholder = canShowPlaceholderFromCurrentEditorState(editor);
@@ -29065,9 +29565,9 @@ function RichTextPlugin({
   const [editor] = useLexicalComposerContext2();
   useRichTextSetup(editor);
   return /* @__PURE__ */ jsxs25(Fragment9, {
-    children: [contentEditable, /* @__PURE__ */ jsx48(Placeholder, {
+    children: [contentEditable, /* @__PURE__ */ jsx50(Placeholder, {
       content: placeholder
-    }), /* @__PURE__ */ jsx48(LegacyDecorators, {
+    }), /* @__PURE__ */ jsx50(LegacyDecorators, {
       editor,
       ErrorBoundary: ErrorBoundary2
     })]
@@ -29099,8 +29599,8 @@ __export(LexicalContentEditable_dev_exports, {
   ContentEditable: () => ContentEditable,
   ContentEditableElement: () => ContentEditableElement
 });
-import { useLayoutEffect as useLayoutEffect6, useEffect as useEffect12, forwardRef as forwardRef2, useState as useState12, useCallback as useCallback4, useMemo as useMemo7 } from "react";
-import { jsx as jsx49, jsxs as jsxs26, Fragment as Fragment10 } from "react/jsx-runtime";
+import { useLayoutEffect as useLayoutEffect7, useEffect as useEffect13, forwardRef as forwardRef2, useState as useState14, useCallback as useCallback5, useMemo as useMemo7 } from "react";
+import { jsx as jsx51, jsxs as jsxs26, Fragment as Fragment10 } from "react/jsx-runtime";
 function mergeRefs(...refs) {
   return (value) => {
     for (const ref of refs) {
@@ -29112,7 +29612,7 @@ function mergeRefs(...refs) {
     }
   };
 }
-var useLayoutEffectImpl4 = CAN_USE_DOM2 ? useLayoutEffect6 : useEffect12;
+var useLayoutEffectImpl4 = CAN_USE_DOM2 ? useLayoutEffect7 : useEffect13;
 function ContentEditableElementImpl({
   editor,
   ariaActiveDescendant,
@@ -29137,8 +29637,8 @@ function ContentEditableElementImpl({
   "data-testid": testid,
   ...rest
 }, ref) {
-  const [isEditable, setEditable] = useState12(editor.isEditable());
-  const handleRef = useCallback4((rootElement) => {
+  const [isEditable, setEditable] = useState14(editor.isEditable());
+  const handleRef = useCallback5((rootElement) => {
     if (rootElement && rootElement.ownerDocument && rootElement.ownerDocument.defaultView) {
       editor.setRootElement(rootElement);
     } else {
@@ -29152,7 +29652,7 @@ function ContentEditableElementImpl({
       setEditable(currentIsEditable);
     });
   }, [editor]);
-  return /* @__PURE__ */ jsx49("div", {
+  return /* @__PURE__ */ jsx51("div", {
     "aria-activedescendant": isEditable ? ariaActiveDescendant : void 0,
     "aria-autocomplete": isEditable ? ariaAutoComplete : "none",
     "aria-controls": isEditable ? ariaControls : void 0,
@@ -29189,7 +29689,7 @@ function canShowPlaceholderFromCurrentEditorState2(editor) {
   return currentCanShowPlaceholder;
 }
 function useCanShowPlaceholder2(editor) {
-  const [canShowPlaceholder, setCanShowPlaceholder] = useState12(() => canShowPlaceholderFromCurrentEditorState2(editor));
+  const [canShowPlaceholder, setCanShowPlaceholder] = useState14(() => canShowPlaceholderFromCurrentEditorState2(editor));
   useLayoutEffectImpl4(() => {
     function resetCanShowPlaceholder() {
       const currentCanShowPlaceholder = canShowPlaceholderFromCurrentEditorState2(editor);
@@ -29212,11 +29712,11 @@ function ContentEditableImpl(props, ref) {
   } = props;
   const [editor] = useLexicalComposerContext2();
   return /* @__PURE__ */ jsxs26(Fragment10, {
-    children: [/* @__PURE__ */ jsx49(ContentEditableElement, {
+    children: [/* @__PURE__ */ jsx51(ContentEditableElement, {
       editor,
       ...rest,
       ref
-    }), placeholder != null && /* @__PURE__ */ jsx49(Placeholder2, {
+    }), placeholder != null && /* @__PURE__ */ jsx51(Placeholder2, {
       editor,
       content: placeholder
     })]
@@ -29227,8 +29727,8 @@ function Placeholder2({
   editor
 }) {
   const showPlaceholder = useCanShowPlaceholder2(editor);
-  const [isEditable, setEditable] = useState12(editor.isEditable());
-  useLayoutEffect6(() => {
+  const [isEditable, setEditable] = useState14(editor.isEditable());
+  useLayoutEffect7(() => {
     setEditable(editor.isEditable());
     return editor.registerEditableListener((currentIsEditable) => {
       setEditable(currentIsEditable);
@@ -29246,7 +29746,7 @@ function Placeholder2({
   if (placeholder === null) {
     return null;
   }
-  return /* @__PURE__ */ jsx49("div", {
+  return /* @__PURE__ */ jsx51("div", {
     "aria-hidden": true,
     children: placeholder
   });
@@ -29659,10 +30159,10 @@ var createEmptyHistoryState2 = mod16.createEmptyHistoryState;
 var registerHistory2 = mod16.registerHistory;
 
 // node_modules/@lexical/react/dist/LexicalHistoryPlugin.dev.mjs
-import { useMemo as useMemo8, useEffect as useEffect13 } from "react";
+import { useMemo as useMemo8, useEffect as useEffect14 } from "react";
 function useHistory(editor, externalHistoryState, delay = 1e3) {
   const historyState = useMemo8(() => externalHistoryState || createEmptyHistoryState2(), [externalHistoryState]);
-  useEffect13(() => {
+  useEffect14(() => {
     return registerHistory2(editor, historyState, delay);
   }, [delay, editor, historyState]);
 }
@@ -31430,9 +31930,9 @@ var registerList2 = mod18.registerList;
 var registerListStrictIndentTransform2 = mod18.registerListStrictIndentTransform;
 
 // node_modules/@lexical/react/dist/LexicalListPlugin.dev.mjs
-import { useEffect as useEffect14 } from "react";
+import { useEffect as useEffect15 } from "react";
 function useList(editor) {
-  useEffect14(() => {
+  useEffect15(() => {
     return registerList2(editor);
   }, [editor]);
 }
@@ -31441,12 +31941,12 @@ function ListPlugin({
   shouldPreserveNumbering = false
 }) {
   const [editor] = useLexicalComposerContext2();
-  useEffect14(() => {
+  useEffect15(() => {
     if (!editor.hasNodes([ListNode2, ListItemNode2])) {
       throw new Error("ListPlugin: ListNode and/or ListItemNode not registered on editor");
     }
   }, [editor]);
-  useEffect14(() => {
+  useEffect15(() => {
     return mergeRegister2(registerList2(editor, {
       restoreNumbering: shouldPreserveNumbering
     }), hasStrictIndent ? registerListStrictIndentTransform2(editor) : () => {
@@ -32681,18 +33181,18 @@ var registerClickableLink2 = mod20.registerClickableLink;
 var registerLink2 = mod20.registerLink;
 
 // node_modules/@lexical/react/dist/LexicalLinkPlugin.dev.mjs
-import { useEffect as useEffect15 } from "react";
+import { useEffect as useEffect16 } from "react";
 function LinkPlugin({
   validateUrl,
   attributes
 }) {
   const [editor] = useLexicalComposerContext2();
-  useEffect15(() => {
+  useEffect16(() => {
     if (!editor.hasNodes([LinkNode2])) {
       throw new Error("LinkPlugin: LinkNode not registered on editor");
     }
   });
-  useEffect15(() => {
+  useEffect16(() => {
     return registerLink2(editor, namedSignals2({
       attributes,
       validateUrl
@@ -32710,8 +33210,8 @@ var LexicalOnChangePlugin_dev_exports = {};
 __export(LexicalOnChangePlugin_dev_exports, {
   OnChangePlugin: () => OnChangePlugin
 });
-import { useLayoutEffect as useLayoutEffect7, useEffect as useEffect16 } from "react";
-var useLayoutEffectImpl5 = CAN_USE_DOM2 ? useLayoutEffect7 : useEffect16;
+import { useLayoutEffect as useLayoutEffect8, useEffect as useEffect17 } from "react";
+var useLayoutEffectImpl5 = CAN_USE_DOM2 ? useLayoutEffect8 : useEffect17;
 function OnChangePlugin({
   ignoreHistoryMergeTagChange = true,
   ignoreSelectionChange = false,
@@ -32747,7 +33247,7 @@ __export(LexicalErrorBoundary_dev_exports, {
   LexicalErrorBoundary: () => LexicalErrorBoundary
 });
 import { Component } from "react";
-import { jsx as jsx50 } from "react/jsx-runtime";
+import { jsx as jsx52 } from "react/jsx-runtime";
 var ErrorBoundary = class extends Component {
   state = {
     hasError: false
@@ -32771,8 +33271,8 @@ function LexicalErrorBoundary({
   fallback,
   onError: onError2
 }) {
-  return /* @__PURE__ */ jsx50(ErrorBoundary, {
-    fallback: fallback === void 0 ? /* @__PURE__ */ jsx50("div", {
+  return /* @__PURE__ */ jsx52(ErrorBoundary, {
+    fallback: fallback === void 0 ? /* @__PURE__ */ jsx52("div", {
       style: {
         border: "1px solid #f00",
         color: "#f00",
@@ -32848,11 +33348,11 @@ var $isDecoratorBlockNode2 = mod24.$isDecoratorBlockNode;
 var DecoratorBlockNode2 = mod24.DecoratorBlockNode;
 
 // src/admin/bricks/DocumentEditor/nodes/AccordionPlaceholder.tsx
-import { useCallback as useCallback5, useState as useState14 } from "react";
+import { useCallback as useCallback6, useState as useState16 } from "react";
 
 // src/admin/bricks/DocumentEditor/AccordionSettingsDialog.tsx
-import { useId as useId5, useState as useState13 } from "react";
-import { Fragment as Fragment11, jsx as jsx51, jsxs as jsxs27 } from "react/jsx-runtime";
+import { useId as useId5, useState as useState15 } from "react";
+import { Fragment as Fragment11, jsx as jsx53, jsxs as jsxs27 } from "react/jsx-runtime";
 function newItemId() {
   return `acc-${Math.random().toString(36).slice(2, 10)}`;
 }
@@ -32861,7 +33361,7 @@ function AccordionSettingsDialog({
   onConfirm,
   onCancel
 }) {
-  const [items, setItems] = useState13(
+  const [items, setItems] = useState15(
     () => initial.map((item) => ({ ...item }))
   );
   const baseId = useId5();
@@ -32870,14 +33370,14 @@ function AccordionSettingsDialog({
       (prev) => prev.map((item) => item.id === id ? { ...item, ...patch } : item)
     );
   };
-  return /* @__PURE__ */ jsx51(DesktopModal, { children: /* @__PURE__ */ jsxs27(
+  return /* @__PURE__ */ jsx53(DesktopModal, { children: /* @__PURE__ */ jsxs27(
     DialogWindow,
     {
       title: "Accordion",
       titleIcon: "folder",
-      titleBarControls: /* @__PURE__ */ jsx51(TitleBarControls, { children: /* @__PURE__ */ jsx51(TitleBarControl, { action: "Close", onClick: onCancel }) }),
+      titleBarControls: /* @__PURE__ */ jsx53(TitleBarControls, { children: /* @__PURE__ */ jsx53(TitleBarControl, { action: "Close", onClick: onCancel }) }),
       actions: /* @__PURE__ */ jsxs27(Fragment11, { children: [
-        /* @__PURE__ */ jsx51(
+        /* @__PURE__ */ jsx53(
           Button,
           {
             type: "button",
@@ -32886,17 +33386,17 @@ function AccordionSettingsDialog({
             children: "OK"
           }
         ),
-        /* @__PURE__ */ jsx51(Button, { type: "button", onClick: onCancel, children: "Cancel" })
+        /* @__PURE__ */ jsx53(Button, { type: "button", onClick: onCancel, children: "Cancel" })
       ] }),
       children: [
-        /* @__PURE__ */ jsx51("p", { style: { marginTop: 0 }, children: "Sections shown as a placeholder in the editor. Public accordion rendering comes later." }),
+        /* @__PURE__ */ jsx53("p", { style: { marginTop: 0 }, children: "Sections shown as a placeholder in the editor. Public accordion rendering comes later." }),
         items.map((item, index) => /* @__PURE__ */ jsxs27("div", { className: "wh-doc-accordion-form-row", children: [
           /* @__PURE__ */ jsxs27(FieldRow, { children: [
             /* @__PURE__ */ jsxs27("label", { htmlFor: `${baseId}-title-${item.id}`, children: [
               "Title ",
               index + 1
             ] }),
-            /* @__PURE__ */ jsx51(
+            /* @__PURE__ */ jsx53(
               TextBox,
               {
                 id: `${baseId}-title-${item.id}`,
@@ -32910,7 +33410,7 @@ function AccordionSettingsDialog({
               "Body ",
               index + 1
             ] }),
-            /* @__PURE__ */ jsx51(
+            /* @__PURE__ */ jsx53(
               TextBox,
               {
                 id: `${baseId}-body-${item.id}`,
@@ -32919,7 +33419,7 @@ function AccordionSettingsDialog({
               }
             )
           ] }),
-          /* @__PURE__ */ jsx51(FieldRow, { className: "justify-end", children: /* @__PURE__ */ jsx51(
+          /* @__PURE__ */ jsx53(FieldRow, { className: "justify-end", children: /* @__PURE__ */ jsx53(
             Button,
             {
               type: "button",
@@ -32929,7 +33429,7 @@ function AccordionSettingsDialog({
             }
           ) })
         ] }, item.id)),
-        /* @__PURE__ */ jsx51(FieldRow, { className: "justify-end", children: /* @__PURE__ */ jsx51(
+        /* @__PURE__ */ jsx53(FieldRow, { className: "justify-end", children: /* @__PURE__ */ jsx53(
           Button,
           {
             type: "button",
@@ -32946,15 +33446,15 @@ function AccordionSettingsDialog({
 }
 
 // src/admin/bricks/DocumentEditor/nodes/AccordionPlaceholder.tsx
-import { Fragment as Fragment12, jsx as jsx52, jsxs as jsxs28 } from "react/jsx-runtime";
+import { Fragment as Fragment12, jsx as jsx54, jsxs as jsxs28 } from "react/jsx-runtime";
 function AccordionPlaceholder({
   nodeKey,
   blockId,
   items
 }) {
   const [editor] = useLexicalComposerContext2();
-  const [open, setOpen] = useState14(false);
-  const applyItems = useCallback5(
+  const [open, setOpen] = useState16(false);
+  const applyItems = useCallback6(
     (next) => {
       editor.update(() => {
         const node = $getNodeByKey2(nodeKey);
@@ -32970,14 +33470,14 @@ function AccordionPlaceholder({
   const summary = count === 0 ? "No sections" : count === 1 ? "1 section" : `${count} sections`;
   return /* @__PURE__ */ jsxs28(Fragment12, { children: [
     /* @__PURE__ */ jsxs28("div", { className: "wh-doc-accordion-chip", children: [
-      /* @__PURE__ */ jsx52("span", { className: "wh-doc-accordion-chip__label", children: "Accordion" }),
+      /* @__PURE__ */ jsx54("span", { className: "wh-doc-accordion-chip__label", children: "Accordion" }),
       /* @__PURE__ */ jsxs28("span", { className: "wh-doc-accordion-chip__meta", children: [
         summary,
         blockId ? ` \xB7 ${blockId}` : ""
       ] }),
-      /* @__PURE__ */ jsx52(Button, { type: "button", onClick: () => setOpen(true), children: "Edit\u2026" })
+      /* @__PURE__ */ jsx54(Button, { type: "button", onClick: () => setOpen(true), children: "Edit\u2026" })
     ] }),
-    open ? /* @__PURE__ */ jsx52(
+    open ? /* @__PURE__ */ jsx54(
       AccordionSettingsDialog,
       {
         items,
@@ -32989,7 +33489,7 @@ function AccordionPlaceholder({
 }
 
 // src/admin/bricks/DocumentEditor/nodes/AccordionNode.tsx
-import { jsx as jsx53 } from "react/jsx-runtime";
+import { jsx as jsx55 } from "react/jsx-runtime";
 function newId() {
   return `acc-${Math.random().toString(36).slice(2, 10)}`;
 }
@@ -33070,7 +33570,7 @@ var AccordionNode = class _AccordionNode extends DecoratorBlockNode2 {
     writable.__items = structuredClone(items);
   }
   decorate(_editor, _config) {
-    return /* @__PURE__ */ jsx53(
+    return /* @__PURE__ */ jsx55(
       AccordionPlaceholder,
       {
         nodeKey: this.getKey(),
@@ -33088,7 +33588,7 @@ function $isAccordionNode(node) {
 }
 
 // src/admin/bricks/DocumentEditor/DocumentEditorToolbar.tsx
-import { jsx as jsx54, jsxs as jsxs29 } from "react/jsx-runtime";
+import { jsx as jsx56, jsxs as jsxs29 } from "react/jsx-runtime";
 function DocumentEditorToolbar() {
   const [editor] = useLexicalComposerContext2();
   const formatHeading = (tag) => {
@@ -33122,7 +33622,7 @@ function DocumentEditorToolbar() {
     editor.dispatchCommand(TOGGLE_LINK_COMMAND2, trimmed === "" ? null : trimmed);
   };
   return /* @__PURE__ */ jsxs29(FieldRow, { className: "wh-doc-toolbar", children: [
-    /* @__PURE__ */ jsx54(
+    /* @__PURE__ */ jsx56(
       Button,
       {
         type: "button",
@@ -33130,7 +33630,7 @@ function DocumentEditorToolbar() {
         children: "Bold"
       }
     ),
-    /* @__PURE__ */ jsx54(
+    /* @__PURE__ */ jsx56(
       Button,
       {
         type: "button",
@@ -33138,10 +33638,10 @@ function DocumentEditorToolbar() {
         children: "Italic"
       }
     ),
-    /* @__PURE__ */ jsx54(Button, { type: "button", onClick: () => formatHeading("paragraph"), children: "Body" }),
-    /* @__PURE__ */ jsx54(Button, { type: "button", onClick: () => formatHeading("h2"), children: "H2" }),
-    /* @__PURE__ */ jsx54(Button, { type: "button", onClick: () => formatHeading("h3"), children: "H3" }),
-    /* @__PURE__ */ jsx54(
+    /* @__PURE__ */ jsx56(Button, { type: "button", onClick: () => formatHeading("paragraph"), children: "Body" }),
+    /* @__PURE__ */ jsx56(Button, { type: "button", onClick: () => formatHeading("h2"), children: "H2" }),
+    /* @__PURE__ */ jsx56(Button, { type: "button", onClick: () => formatHeading("h3"), children: "H3" }),
+    /* @__PURE__ */ jsx56(
       Button,
       {
         type: "button",
@@ -33149,7 +33649,7 @@ function DocumentEditorToolbar() {
         children: "List"
       }
     ),
-    /* @__PURE__ */ jsx54(
+    /* @__PURE__ */ jsx56(
       Button,
       {
         type: "button",
@@ -33157,9 +33657,9 @@ function DocumentEditorToolbar() {
         children: "Numbered"
       }
     ),
-    /* @__PURE__ */ jsx54(Button, { type: "button", onClick: insertLink, children: "Link" }),
-    /* @__PURE__ */ jsx54(Button, { type: "button", onClick: insertAccordion, children: "Accordion" }),
-    /* @__PURE__ */ jsx54(
+    /* @__PURE__ */ jsx56(Button, { type: "button", onClick: insertLink, children: "Link" }),
+    /* @__PURE__ */ jsx56(Button, { type: "button", onClick: insertAccordion, children: "Accordion" }),
+    /* @__PURE__ */ jsx56(
       Button,
       {
         type: "button",
@@ -33167,7 +33667,7 @@ function DocumentEditorToolbar() {
         children: "Undo"
       }
     ),
-    /* @__PURE__ */ jsx54(
+    /* @__PURE__ */ jsx56(
       Button,
       {
         type: "button",
@@ -33213,7 +33713,7 @@ function normalizeDocumentBodyJson(raw) {
 }
 
 // src/admin/bricks/DocumentEditor/DocumentEditorCanvas.tsx
-import { jsx as jsx55, jsxs as jsxs30 } from "react/jsx-runtime";
+import { jsx as jsx57, jsxs as jsxs30 } from "react/jsx-runtime";
 function onError(error) {
   console.error(error);
 }
@@ -33262,32 +33762,32 @@ function DocumentEditorCanvas({
   const handleChange = (state) => {
     onChangeJson?.(JSON.stringify(state.toJSON()));
   };
-  return /* @__PURE__ */ jsx55("div", { className: "wh-doc-editor", children: /* @__PURE__ */ jsxs30(LexicalComposer2, { initialConfig, children: [
-    readOnly ? null : /* @__PURE__ */ jsx55(DocumentEditorToolbar, {}),
-    /* @__PURE__ */ jsx55("div", { className: "wh-doc-editor__canvas sunken-panel", children: /* @__PURE__ */ jsx55(
+  return /* @__PURE__ */ jsx57("div", { className: "wh-doc-editor", children: /* @__PURE__ */ jsxs30(LexicalComposer2, { initialConfig, children: [
+    readOnly ? null : /* @__PURE__ */ jsx57(DocumentEditorToolbar, {}),
+    /* @__PURE__ */ jsx57("div", { className: "wh-doc-editor__canvas sunken-panel", children: /* @__PURE__ */ jsx57(
       RichTextPlugin2,
       {
-        contentEditable: /* @__PURE__ */ jsx55(
+        contentEditable: /* @__PURE__ */ jsx57(
           ContentEditable2,
           {
             className: "wh-doc-editor__content",
             "aria-placeholder": "Start writing\u2026",
-            placeholder: /* @__PURE__ */ jsx55("div", { className: "wh-doc-editor__placeholder", children: "Start writing\u2026" })
+            placeholder: /* @__PURE__ */ jsx57("div", { className: "wh-doc-editor__placeholder", children: "Start writing\u2026" })
           }
         ),
         ErrorBoundary: LexicalErrorBoundary2
       }
     ) }),
-    /* @__PURE__ */ jsx55(HistoryPlugin2, {}),
-    /* @__PURE__ */ jsx55(ListPlugin2, {}),
-    /* @__PURE__ */ jsx55(LinkPlugin2, {}),
-    onChangeJson ? /* @__PURE__ */ jsx55(OnChangePlugin2, { onChange: handleChange }) : null
+    /* @__PURE__ */ jsx57(HistoryPlugin2, {}),
+    /* @__PURE__ */ jsx57(ListPlugin2, {}),
+    /* @__PURE__ */ jsx57(LinkPlugin2, {}),
+    onChangeJson ? /* @__PURE__ */ jsx57(OnChangePlugin2, { onChange: handleChange }) : null
   ] }, String(editorKey)) });
 }
 
 // src/admin/bricks/DocumentEditor/DocumentEditorWindow.tsx
-import { useEffect as useEffect17, useState as useState15 } from "react";
-import { Fragment as Fragment13, jsx as jsx56, jsxs as jsxs31 } from "react/jsx-runtime";
+import { useEffect as useEffect18, useState as useState17 } from "react";
+import { Fragment as Fragment13, jsx as jsx58, jsxs as jsxs31 } from "react/jsx-runtime";
 function DocumentEditorWindow({
   title,
   documentTitle: documentTitleProp = "",
@@ -33313,20 +33813,20 @@ function DocumentEditorWindow({
   style,
   width
 }) {
-  const [documentTitle, setDocumentTitle] = useState15(documentTitleProp);
-  const [publication, setPublication] = useState15(publicationProp);
-  const [draftBody, setDraftBody] = useState15(null);
-  const [editorKey, setEditorKey] = useState15(0);
-  const [alertMessage, setAlertMessage] = useState15(null);
-  const [dirty, setDirty] = useState15(false);
-  useEffect17(() => {
+  const [documentTitle, setDocumentTitle] = useState17(documentTitleProp);
+  const [publication, setPublication] = useState17(publicationProp);
+  const [draftBody, setDraftBody] = useState17(null);
+  const [editorKey, setEditorKey] = useState17(0);
+  const [alertMessage, setAlertMessage] = useState17(null);
+  const [dirty, setDirty] = useState17(false);
+  useEffect18(() => {
     setDocumentTitle(documentTitleProp);
     setPublication(publicationProp);
     setDraftBody(null);
     setDirty(false);
     setEditorKey((value) => value + 1);
   }, [documentTitleProp, bodyJson, publicationProp]);
-  useEffect17(() => {
+  useEffect18(() => {
     if (!error) {
       return;
     }
@@ -33375,24 +33875,24 @@ function DocumentEditorWindow({
         style,
         onMouseDown: onActivate,
         titleBarControls: /* @__PURE__ */ jsxs31(TitleBarControls, { children: [
-          /* @__PURE__ */ jsx56(TitleBarControl, { action: "Minimize", onClick: onMinimize }),
-          resizable ? /* @__PURE__ */ jsx56(
+          /* @__PURE__ */ jsx58(TitleBarControl, { action: "Minimize", onClick: onMinimize }),
+          resizable ? /* @__PURE__ */ jsx58(
             TitleBarControl,
             {
               action: maximized ? "Restore" : "Maximize",
               onClick: onMaximize
             }
           ) : null,
-          /* @__PURE__ */ jsx56(TitleBarControl, { action: "Close", onClick: onClose })
+          /* @__PURE__ */ jsx58(TitleBarControl, { action: "Close", onClick: onClose })
         ] }),
         statusBar: /* @__PURE__ */ jsxs31(StatusBar, { children: [
-          /* @__PURE__ */ jsx56(StatusBarField, { children: loading ? "Loading\u2026" : saving ? "Saving\u2026" : statusMessage ? statusMessage : dirty ? "Unsaved changes" : isPublished ? "Published" : publication === "scheduled" ? "Scheduled" : "Draft" }),
-          statusMessage ? /* @__PURE__ */ jsx56(StatusBarField, { children: /* @__PURE__ */ jsx56(Button, { type: "button", onClick: onClearStatusMessage, children: "Clear" }) }) : null
+          /* @__PURE__ */ jsx58(StatusBarField, { children: loading ? "Loading\u2026" : saving ? "Saving\u2026" : statusMessage ? statusMessage : dirty ? "Unsaved changes" : isPublished ? "Published" : publication === "scheduled" ? "Scheduled" : "Draft" }),
+          statusMessage ? /* @__PURE__ */ jsx58(StatusBarField, { children: /* @__PURE__ */ jsx58(Button, { type: "button", onClick: onClearStatusMessage, children: "Clear" }) }) : null
         ] }),
         children: [
           /* @__PURE__ */ jsxs31(FieldRow, { children: [
-            /* @__PURE__ */ jsx56("label", { htmlFor: "wh-doc-title", children: "Title" }),
-            /* @__PURE__ */ jsx56(
+            /* @__PURE__ */ jsx58("label", { htmlFor: "wh-doc-title", children: "Title" }),
+            /* @__PURE__ */ jsx58(
               TextBox,
               {
                 id: "wh-doc-title",
@@ -33406,7 +33906,7 @@ function DocumentEditorWindow({
             )
           ] }),
           /* @__PURE__ */ jsxs31(FieldRow, { children: [
-            /* @__PURE__ */ jsx56("label", { htmlFor: "wh-doc-publication", children: "Publication" }),
+            /* @__PURE__ */ jsx58("label", { htmlFor: "wh-doc-publication", children: "Publication" }),
             /* @__PURE__ */ jsxs31(
               Select,
               {
@@ -33418,14 +33918,14 @@ function DocumentEditorWindow({
                   setDirty(true);
                 },
                 children: [
-                  /* @__PURE__ */ jsx56("option", { value: "draft", children: "Draft" }),
-                  /* @__PURE__ */ jsx56("option", { value: "published", children: "Published" }),
-                  /* @__PURE__ */ jsx56("option", { value: "scheduled", children: "Scheduled" })
+                  /* @__PURE__ */ jsx58("option", { value: "draft", children: "Draft" }),
+                  /* @__PURE__ */ jsx58("option", { value: "published", children: "Published" }),
+                  /* @__PURE__ */ jsx58("option", { value: "scheduled", children: "Scheduled" })
                 ]
               }
             )
           ] }),
-          /* @__PURE__ */ jsx56("div", { style: { flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }, children: loading ? /* @__PURE__ */ jsx56("p", { children: "Loading document\u2026" }) : /* @__PURE__ */ jsx56(
+          /* @__PURE__ */ jsx58("div", { style: { flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }, children: loading ? /* @__PURE__ */ jsx58("p", { children: "Loading document\u2026" }) : /* @__PURE__ */ jsx58(
             DocumentEditorCanvas,
             {
               editorKey,
@@ -33438,7 +33938,7 @@ function DocumentEditorWindow({
             }
           ) }),
           /* @__PURE__ */ jsxs31(FieldRow, { className: "justify-end", children: [
-            isPublished ? /* @__PURE__ */ jsx56(
+            isPublished ? /* @__PURE__ */ jsx58(
               Button,
               {
                 type: "button",
@@ -33446,7 +33946,7 @@ function DocumentEditorWindow({
                 onClick: handleUnpublish,
                 children: "Unpublish"
               }
-            ) : /* @__PURE__ */ jsx56(
+            ) : /* @__PURE__ */ jsx58(
               Button,
               {
                 type: "button",
@@ -33455,7 +33955,7 @@ function DocumentEditorWindow({
                 children: "Publish"
               }
             ),
-            /* @__PURE__ */ jsx56(
+            /* @__PURE__ */ jsx58(
               Button,
               {
                 type: "button",
@@ -33465,12 +33965,12 @@ function DocumentEditorWindow({
                 children: "Save"
               }
             ),
-            /* @__PURE__ */ jsx56(Button, { type: "button", onClick: onClose, children: "Close" })
+            /* @__PURE__ */ jsx58(Button, { type: "button", onClick: onClose, children: "Close" })
           ] })
         ]
       }
     ),
-    alertMessage ? /* @__PURE__ */ jsx56(DesktopModal, { children: /* @__PURE__ */ jsx56(
+    alertMessage ? /* @__PURE__ */ jsx58(DesktopModal, { children: /* @__PURE__ */ jsx58(
       MessageDialog,
       {
         type: "error",
@@ -33830,7 +34330,7 @@ function parseAdminDeepLink(search) {
 }
 
 // src/admin/components/LoginForm/LoginForm.tsx
-import { jsx as jsx57, jsxs as jsxs32 } from "react/jsx-runtime";
+import { jsx as jsx59, jsxs as jsxs32 } from "react/jsx-runtime";
 function LoginForm({
   action = "/admin/login",
   method = "post",
@@ -33864,16 +34364,16 @@ function LoginForm({
       noValidate: true,
       className: cn(className),
       children: [
-        csrfToken ? /* @__PURE__ */ jsx57("input", { type: "hidden", name: csrfFieldName, value: csrfToken }) : null,
+        csrfToken ? /* @__PURE__ */ jsx59("input", { type: "hidden", name: csrfFieldName, value: csrfToken }) : null,
         /* @__PURE__ */ jsxs32(
           DialogWindow,
           {
             title: "Sign in \u2014 WebHemi CMS Admin",
             titleBarControls: null,
-            banner: /* @__PURE__ */ jsx57("img", { alt: "", className: "dialog-banner", src: bannerSrc }),
-            actions: /* @__PURE__ */ jsx57(FieldRow, { className: "justify-end", children: /* @__PURE__ */ jsx57(Button, { type: "submit", isDefault: true, loading, children: "OK" }) }),
+            banner: /* @__PURE__ */ jsx59("img", { alt: "", className: "dialog-banner", src: bannerSrc }),
+            actions: /* @__PURE__ */ jsx59(FieldRow, { className: "justify-end", children: /* @__PURE__ */ jsx59(Button, { type: "submit", isDefault: true, loading, children: "OK" }) }),
             children: [
-              /* @__PURE__ */ jsx57(FieldRow, { children: /* @__PURE__ */ jsx57(
+              /* @__PURE__ */ jsx59(FieldRow, { children: /* @__PURE__ */ jsx59(
                 TextBox,
                 {
                   id: "email",
@@ -33886,7 +34386,7 @@ function LoginForm({
                   className: "w-window-xs"
                 }
               ) }),
-              /* @__PURE__ */ jsx57(FieldRow, { children: /* @__PURE__ */ jsx57(
+              /* @__PURE__ */ jsx59(FieldRow, { children: /* @__PURE__ */ jsx59(
                 TextBox,
                 {
                   id: "password",
@@ -33907,8 +34407,8 @@ function LoginForm({
 }
 
 // src/admin/components/ControlPanel/ControlPanel.tsx
-import { useState as useState16 } from "react";
-import { jsx as jsx58, jsxs as jsxs33 } from "react/jsx-runtime";
+import { useState as useState18 } from "react";
+import { Fragment as Fragment14, jsx as jsx60, jsxs as jsxs33 } from "react/jsx-runtime";
 var ICONS = [
   { kind: "sites", label: "Sites", description: "Manage sites and their contents." },
   { kind: "hosts", label: "Hosts", description: "Add, remove and verify domains." },
@@ -33937,67 +34437,94 @@ function ControlPanel({
   width = 600,
   paneHeight = 300
 }) {
-  const [selected, setSelected] = useState16(null);
-  return /* @__PURE__ */ jsx58(
-    IconPanelWindow,
-    {
-      className,
-      style,
-      width,
-      inactive,
-      resizable,
-      paneHeight,
-      title: "Control Panel",
-      titleIcon: "control-panel",
-      titleBarControls: /* @__PURE__ */ jsxs33(TitleBarControls, { children: [
-        /* @__PURE__ */ jsx58(TitleBarControl, { action: "Minimize", onClick: onMinimize }),
-        resizable ? /* @__PURE__ */ jsx58(
-          TitleBarControl,
+  const [selected, setSelected] = useState18(null);
+  const { openContextMenu, contextMenu } = useAdminContextMenu();
+  return /* @__PURE__ */ jsxs33(Fragment14, { children: [
+    /* @__PURE__ */ jsx60(
+      IconPanelWindow,
+      {
+        className,
+        style,
+        width,
+        inactive,
+        resizable,
+        paneHeight,
+        title: "Control Panel",
+        titleIcon: "control-panel",
+        titleBarControls: /* @__PURE__ */ jsxs33(TitleBarControls, { children: [
+          /* @__PURE__ */ jsx60(TitleBarControl, { action: "Minimize", onClick: onMinimize }),
+          resizable ? /* @__PURE__ */ jsx60(
+            TitleBarControl,
+            {
+              action: maximized ? "Restore" : "Maximize",
+              onClick: onMaximize
+            }
+          ) : null,
+          /* @__PURE__ */ jsx60(TitleBarControl, { action: "Close", onClick: onClose })
+        ] }),
+        onMouseDown: onActivate,
+        infoUnselected: !selected,
+        info: selected ? /* @__PURE__ */ jsx60(
+          IconPanelSelectionInfo,
           {
-            action: maximized ? "Restore" : "Maximize",
-            onClick: onMaximize
+            kind: selected.kind,
+            label: selected.label,
+            description: selected.description
           }
         ) : null,
-        /* @__PURE__ */ jsx58(TitleBarControl, { action: "Close", onClick: onClose })
-      ] }),
-      onMouseDown: onActivate,
-      infoUnselected: !selected,
-      info: selected ? /* @__PURE__ */ jsx58(
-        IconPanelSelectionInfo,
-        {
-          kind: selected.kind,
-          label: selected.label,
-          description: selected.description
-        }
-      ) : null,
-      statusBar: /* @__PURE__ */ jsxs33(StatusBar, { children: [
-        /* @__PURE__ */ jsxs33(StatusBarField, { children: [
-          ICONS.length,
-          " items"
+        statusBar: /* @__PURE__ */ jsxs33(StatusBar, { children: [
+          /* @__PURE__ */ jsxs33(StatusBarField, { children: [
+            ICONS.length,
+            " items"
+          ] }),
+          /* @__PURE__ */ jsx60(StatusBarField, { className: "description", children: selected?.description ?? "" }),
+          /* @__PURE__ */ jsx60(StatusBarField, {})
         ] }),
-        /* @__PURE__ */ jsx58(StatusBarField, { className: "description", children: selected?.description ?? "" }),
-        /* @__PURE__ */ jsx58(StatusBarField, {})
-      ] }),
-      children: ICONS.map((icon) => {
-        const onOpen = icon.kind === "sites" ? onOpenSites : icon.kind === "hosts" ? onOpenHosts : icon.kind === "settings" ? onOpenSettings : icon.kind === "permissions" ? onOpenPermissions : icon.kind === "roles" ? onOpenRoles : icon.kind === "users" ? onOpenUsers : void 0;
-        return /* @__PURE__ */ jsx58(
-          SystemIcon,
-          {
-            kind: icon.kind,
-            label: icon.label,
-            labelTone: "dark",
-            onActivate: () => setSelected(icon),
-            onOpen
-          },
-          icon.kind
-        );
-      })
-    }
-  );
+        children: ICONS.map((icon) => {
+          const onOpen = icon.kind === "sites" ? onOpenSites : icon.kind === "hosts" ? onOpenHosts : icon.kind === "settings" ? onOpenSettings : icon.kind === "permissions" ? onOpenPermissions : icon.kind === "roles" ? onOpenRoles : icon.kind === "users" ? onOpenUsers : void 0;
+          return /* @__PURE__ */ jsx60(
+            SystemIcon,
+            {
+              kind: icon.kind,
+              label: icon.label,
+              labelTone: "dark",
+              onActivate: () => setSelected(icon),
+              onOpen,
+              onContextMenu: (event) => {
+                setSelected(icon);
+                openContextMenu(
+                  event,
+                  [
+                    {
+                      kind: "item",
+                      id: "open",
+                      label: "Open",
+                      accessKey: "O",
+                      disabled: !onOpen,
+                      onSelect: onOpen
+                    }
+                  ],
+                  icon.label
+                );
+              }
+            },
+            icon.kind
+          );
+        })
+      }
+    ),
+    contextMenu
+  ] });
 }
 
 // src/admin/components/SitesWindow/SitesWindow.tsx
-import { useCallback as useCallback6, useEffect as useEffect19, useLayoutEffect as useLayoutEffect8, useRef as useRef10, useState as useState18 } from "react";
+import {
+  useCallback as useCallback7,
+  useEffect as useEffect20,
+  useLayoutEffect as useLayoutEffect9,
+  useRef as useRef12,
+  useState as useState20
+} from "react";
 
 // src/admin/lib/accessModeResetWarning.ts
 var ACCESS_MODE_RESET_WARNING = "This change will switch Admin access to path.\nUnfinished work in this session will be discarded, and you will need to sign in again on the path admin login page.";
@@ -34006,7 +34533,7 @@ Unfinished work in this session will be discarded, and you will need to sign in 
 This cannot be undone.`;
 
 // src/admin/components/SitesWindow/SiteFormDialog.tsx
-import { useEffect as useEffect18, useId as useId6, useMemo as useMemo10, useState as useState17 } from "react";
+import { useEffect as useEffect19, useId as useId6, useMemo as useMemo10, useState as useState19 } from "react";
 
 // src/admin/components/HostsWindow/hostFormAccess.ts
 var MAIN_SITE_SLUG = "main";
@@ -34057,7 +34584,7 @@ function wouldLoseDomainAdmin(options) {
 }
 
 // src/admin/components/SitesWindow/SiteFormDialog.tsx
-import { Fragment as Fragment14, jsx as jsx59, jsxs as jsxs34 } from "react/jsx-runtime";
+import { Fragment as Fragment15, jsx as jsx61, jsxs as jsxs34 } from "react/jsx-runtime";
 function SiteFormDialog({
   mode,
   initial,
@@ -34080,13 +34607,13 @@ function SiteFormDialog({
   const slugId = useId6();
   const enabledId = useId6();
   const assignSelectId = useId6();
-  const [tab, setTab] = useState17("general");
-  const [name, setName] = useState17(initial?.name ?? "");
-  const [slug, setSlug] = useState17(initial?.slug ?? "");
-  const [enabled, setEnabled] = useState17(initial?.enabled ?? true);
-  const [selectedHostId, setSelectedHostId] = useState17(null);
-  const [assignHostId, setAssignHostId] = useState17(null);
-  const [localErrors, setLocalErrors] = useState17(
+  const [tab, setTab] = useState19("general");
+  const [name, setName] = useState19(initial?.name ?? "");
+  const [slug, setSlug] = useState19(initial?.slug ?? "");
+  const [enabled, setEnabled] = useState19(initial?.enabled ?? true);
+  const [selectedHostId, setSelectedHostId] = useState19(null);
+  const [assignHostId, setAssignHostId] = useState19(null);
+  const [localErrors, setLocalErrors] = useState19(
     {}
   );
   const assignedHosts = useMemo10(() => {
@@ -34101,15 +34628,15 @@ function SiteFormDialog({
     ),
     [hosts]
   );
-  useEffect18(() => {
+  useEffect19(() => {
     setLocalErrors({});
   }, [fieldErrors]);
-  useEffect18(() => {
+  useEffect19(() => {
     if (selectedHostId != null && !assignedHosts.some((host) => host.id === selectedHostId)) {
       setSelectedHostId(null);
     }
   }, [assignedHosts, selectedHostId]);
-  useEffect18(() => {
+  useEffect19(() => {
     if (assignHostId != null && !assignableHosts.some((host) => host.id === assignHostId)) {
       setAssignHostId(null);
     }
@@ -34168,17 +34695,17 @@ function SiteFormDialog({
     }
     onAssignHost?.(assignHostId);
   };
-  return /* @__PURE__ */ jsx59(
+  return /* @__PURE__ */ jsx61(
     PaneWindowShell,
     {
       className: cn("site-form-dialog", className),
       width: 480,
       title,
       titleIcon: "sites",
-      titleBarControls: /* @__PURE__ */ jsx59(TitleBarControls, { children: /* @__PURE__ */ jsx59(TitleBarControl, { action: "Close", onClick: onClose }) }),
+      titleBarControls: /* @__PURE__ */ jsx61(TitleBarControls, { children: /* @__PURE__ */ jsx61(TitleBarControl, { action: "Close", onClick: onClose }) }),
       children: /* @__PURE__ */ jsxs34("form", { className: "site-form-dialog-form", onSubmit: handleSubmit, noValidate: true, children: [
         /* @__PURE__ */ jsxs34(TabList, { children: [
-          /* @__PURE__ */ jsx59(
+          /* @__PURE__ */ jsx61(
             Tab,
             {
               selected: tab === "general",
@@ -34190,7 +34717,7 @@ function SiteFormDialog({
               children: "General"
             }
           ),
-          /* @__PURE__ */ jsx59(
+          /* @__PURE__ */ jsx61(
             Tab,
             {
               selected: tab === "hosts",
@@ -34203,8 +34730,8 @@ function SiteFormDialog({
             }
           )
         ] }),
-        /* @__PURE__ */ jsx59(TabPanel, { children: /* @__PURE__ */ jsx59(WindowBody, { children: tab === "general" ? /* @__PURE__ */ jsxs34(Fragment14, { children: [
-          /* @__PURE__ */ jsx59(FieldRow, { children: /* @__PURE__ */ jsx59(
+        /* @__PURE__ */ jsx61(TabPanel, { children: /* @__PURE__ */ jsx61(WindowBody, { children: tab === "general" ? /* @__PURE__ */ jsxs34(Fragment15, { children: [
+          /* @__PURE__ */ jsx61(FieldRow, { children: /* @__PURE__ */ jsx61(
             TextBox,
             {
               id: nameId,
@@ -34216,7 +34743,7 @@ function SiteFormDialog({
               onChange: (event) => setName(event.target.value)
             }
           ) }),
-          /* @__PURE__ */ jsx59(FieldRow, { children: /* @__PURE__ */ jsx59(
+          /* @__PURE__ */ jsx61(FieldRow, { children: /* @__PURE__ */ jsx61(
             TextBox,
             {
               id: slugId,
@@ -34229,7 +34756,7 @@ function SiteFormDialog({
               onChange: (event) => setSlug(event.target.value)
             }
           ) }),
-          /* @__PURE__ */ jsx59(FieldRow, { children: /* @__PURE__ */ jsx59(
+          /* @__PURE__ */ jsx61(FieldRow, { children: /* @__PURE__ */ jsx61(
             Checkbox,
             {
               id: enabledId,
@@ -34241,20 +34768,20 @@ function SiteFormDialog({
               onChange: (event) => setEnabled(event.target.checked)
             }
           ) })
-        ] }) : /* @__PURE__ */ jsxs34(Fragment14, { children: [
-          /* @__PURE__ */ jsx59("p", { style: { marginTop: 0, marginBottom: 8 }, children: initial?.siteId == null ? "Save the site first, then assign verified hosts here or from Hosts." : "Assigned hosts below. Assign only verified, unassigned hosts; Remove unassigns without deleting." }),
-          /* @__PURE__ */ jsx59(
+        ] }) : /* @__PURE__ */ jsxs34(Fragment15, { children: [
+          /* @__PURE__ */ jsx61("p", { style: { marginTop: 0, marginBottom: 8 }, children: initial?.siteId == null ? "Save the site first, then assign verified hosts here or from Hosts." : "Assigned hosts below. Assign only verified, unassigned hosts; Remove unassigns without deleting." }),
+          /* @__PURE__ */ jsx61(
             SunkenPanel,
             {
               scrollable: true,
               tone: "white",
               className: "site-form-host-list",
-              children: assignedHosts.length === 0 ? /* @__PURE__ */ jsx59("p", { style: { margin: 8 }, children: initial?.siteId == null ? "No hosts until this site is saved." : "No hosts assigned." }) : /* @__PURE__ */ jsxs34(Table, { "aria-label": "Assigned hosts", children: [
-                /* @__PURE__ */ jsx59("thead", { children: /* @__PURE__ */ jsxs34("tr", { children: [
-                  /* @__PURE__ */ jsx59("th", { children: "Name" }),
-                  /* @__PURE__ */ jsx59("th", { children: "Verification" })
+              children: assignedHosts.length === 0 ? /* @__PURE__ */ jsx61("p", { style: { margin: 8 }, children: initial?.siteId == null ? "No hosts until this site is saved." : "No hosts assigned." }) : /* @__PURE__ */ jsxs34(Table, { "aria-label": "Assigned hosts", children: [
+                /* @__PURE__ */ jsx61("thead", { children: /* @__PURE__ */ jsxs34("tr", { children: [
+                  /* @__PURE__ */ jsx61("th", { children: "Name" }),
+                  /* @__PURE__ */ jsx61("th", { children: "Verification" })
                 ] }) }),
-                /* @__PURE__ */ jsx59("tbody", { children: assignedHosts.map((row) => /* @__PURE__ */ jsxs34(
+                /* @__PURE__ */ jsx61("tbody", { children: assignedHosts.map((row) => /* @__PURE__ */ jsxs34(
                   TableRow,
                   {
                     highlighted: selectedHostId === row.id,
@@ -34262,8 +34789,8 @@ function SiteFormDialog({
                       (current) => current === row.id ? null : row.id
                     ),
                     children: [
-                      /* @__PURE__ */ jsx59("td", { children: row.host }),
-                      /* @__PURE__ */ jsx59("td", { children: row.status })
+                      /* @__PURE__ */ jsx61("td", { children: row.host }),
+                      /* @__PURE__ */ jsx61("td", { children: row.status })
                     ]
                   },
                   row.id
@@ -34286,12 +34813,12 @@ function SiteFormDialog({
                   setAssignHostId(value === "" ? null : Number(value));
                 },
                 children: [
-                  /* @__PURE__ */ jsx59("option", { value: "", children: assignableHosts.length === 0 ? "None available" : "Select a host\u2026" }),
-                  assignableHosts.map((host) => /* @__PURE__ */ jsx59("option", { value: host.id, children: host.host }, host.id))
+                  /* @__PURE__ */ jsx61("option", { value: "", children: assignableHosts.length === 0 ? "None available" : "Select a host\u2026" }),
+                  assignableHosts.map((host) => /* @__PURE__ */ jsx61("option", { value: host.id, children: host.host }, host.id))
                 ]
               }
             ),
-            /* @__PURE__ */ jsx59(
+            /* @__PURE__ */ jsx61(
               Button,
               {
                 type: "button",
@@ -34304,7 +34831,7 @@ function SiteFormDialog({
             )
           ] }) : null,
           /* @__PURE__ */ jsxs34(FieldRow, { className: "justify-end", style: { marginTop: 8 }, children: [
-            /* @__PURE__ */ jsx59(
+            /* @__PURE__ */ jsx61(
               Button,
               {
                 type: "button",
@@ -34315,7 +34842,7 @@ function SiteFormDialog({
                 children: "Add\u2026"
               }
             ),
-            /* @__PURE__ */ jsx59(
+            /* @__PURE__ */ jsx61(
               Button,
               {
                 type: "button",
@@ -34329,8 +34856,8 @@ function SiteFormDialog({
           ] })
         ] }) }) }),
         /* @__PURE__ */ jsxs34(FieldRow, { className: "justify-end site-form-dialog-actions", children: [
-          /* @__PURE__ */ jsx59(Button, { type: "submit", isDefault: true, accessKey: "o", loading: saving, children: "OK" }),
-          /* @__PURE__ */ jsx59(Button, { type: "button", accessKey: "c", disabled: busy, onClick: onClose, children: "Cancel" })
+          /* @__PURE__ */ jsx61(Button, { type: "submit", isDefault: true, accessKey: "o", loading: saving, children: "OK" }),
+          /* @__PURE__ */ jsx61(Button, { type: "button", accessKey: "c", disabled: busy, onClick: onClose, children: "Cancel" })
         ] })
       ] })
     }
@@ -34338,7 +34865,7 @@ function SiteFormDialog({
 }
 
 // src/admin/components/SitesWindow/SitesWindow.tsx
-import { Fragment as Fragment15, jsx as jsx60, jsxs as jsxs35 } from "react/jsx-runtime";
+import { Fragment as Fragment16, jsx as jsx62, jsxs as jsxs35 } from "react/jsx-runtime";
 function formatSaveErrors(formError, fieldErrors) {
   const parts = [
     formError,
@@ -34388,18 +34915,18 @@ function SitesWindow({
   width = 560,
   tableMinHeight
 }) {
-  const [selectedId, setSelectedId] = useState18(null);
-  const [form, setForm] = useState18({ open: false });
-  const [showFormErrors, setShowFormErrors] = useState18(false);
-  const [alert, setAlert] = useState18(null);
-  const [confirmDelete, setConfirmDelete] = useState18(null);
-  const [pendingAccessResetUnassign, setPendingAccessResetUnassign] = useState18(null);
-  const wasSavingRef = useRef10(false);
-  const alertSoundKeyRef = useRef10(null);
-  const confirmSoundKeyRef = useRef10(null);
-  const accessResetSoundKeyRef = useRef10(null);
-  const appliedPreferIdRef = useRef10(null);
-  const showErrorAlert = useCallback6(
+  const [selectedId, setSelectedId] = useState20(null);
+  const [form, setForm] = useState20({ open: false });
+  const [showFormErrors, setShowFormErrors] = useState20(false);
+  const [alert, setAlert] = useState20(null);
+  const [confirmDelete, setConfirmDelete] = useState20(null);
+  const [pendingAccessResetUnassign, setPendingAccessResetUnassign] = useState20(null);
+  const wasSavingRef = useRef12(false);
+  const alertSoundKeyRef = useRef12(null);
+  const confirmSoundKeyRef = useRef12(null);
+  const accessResetSoundKeyRef = useRef12(null);
+  const appliedPreferIdRef = useRef12(null);
+  const showErrorAlert = useCallback7(
     (message, title = "Error") => {
       const key = `${title}\0${message}`;
       setAlert({ title, message });
@@ -34411,12 +34938,12 @@ function SitesWindow({
     },
     [errorSoundUrl]
   );
-  const closeAlert = useCallback6(() => {
+  const closeAlert = useCallback7(() => {
     setAlert(null);
     alertSoundKeyRef.current = null;
     onAlertClose?.();
   }, [onAlertClose]);
-  const openDeleteConfirm = useCallback6(
+  const openDeleteConfirm = useCallback7(
     (site) => {
       const key = `delete\0${site.id}`;
       setConfirmDelete({ site });
@@ -34428,11 +34955,11 @@ function SitesWindow({
     },
     [dingSoundUrl]
   );
-  const closeDeleteConfirm = useCallback6(() => {
+  const closeDeleteConfirm = useCallback7(() => {
     setConfirmDelete(null);
     confirmSoundKeyRef.current = null;
   }, []);
-  const openAccessResetUnassign = useCallback6(
+  const openAccessResetUnassign = useCallback7(
     (hostId) => {
       const key = `access-reset-unassign\0${hostId}`;
       setPendingAccessResetUnassign(hostId);
@@ -34444,11 +34971,11 @@ function SitesWindow({
     },
     [errorSoundUrl]
   );
-  const closeAccessResetUnassign = useCallback6(() => {
+  const closeAccessResetUnassign = useCallback7(() => {
     setPendingAccessResetUnassign(null);
     accessResetSoundKeyRef.current = null;
   }, []);
-  const confirmAccessResetUnassign = useCallback6(() => {
+  const confirmAccessResetUnassign = useCallback7(() => {
     if (pendingAccessResetUnassign == null || !onUnassignHost) {
       closeAccessResetUnassign();
       return;
@@ -34457,7 +34984,7 @@ function SitesWindow({
     closeAccessResetUnassign();
     onUnassignHost(hostId);
   }, [pendingAccessResetUnassign, closeAccessResetUnassign, onUnassignHost]);
-  useEffect19(() => {
+  useEffect20(() => {
     if (preferSelectedId == null) {
       appliedPreferIdRef.current = null;
       return;
@@ -34470,17 +34997,17 @@ function SitesWindow({
       appliedPreferIdRef.current = preferSelectedId;
     }
   }, [preferSelectedId, sites]);
-  useEffect19(() => {
+  useEffect20(() => {
     if (selectedId != null && !sites.some((site) => site.id === selectedId)) {
       setSelectedId(null);
     }
   }, [sites, selectedId]);
-  useEffect19(() => {
+  useEffect20(() => {
     if (confirmDelete != null && !sites.some((site) => site.id === confirmDelete.site.id)) {
       closeDeleteConfirm();
     }
   }, [sites, confirmDelete, closeDeleteConfirm]);
-  useEffect19(() => {
+  useEffect20(() => {
     const hadErrors = Boolean(formError) || Boolean(fieldErrors && Object.keys(fieldErrors).length > 0);
     if (wasSavingRef.current && !saving && form.open && !hadErrors) {
       setForm({ open: false });
@@ -34488,13 +35015,13 @@ function SitesWindow({
     }
     wasSavingRef.current = saving;
   }, [saving, form.open, formError, fieldErrors]);
-  useLayoutEffect8(() => {
+  useLayoutEffect9(() => {
     if (!error || loading) {
       return;
     }
     showErrorAlert(error);
   }, [error, loading, showErrorAlert]);
-  useEffect19(() => {
+  useEffect20(() => {
     if (!formError && !(form.open && showFormErrors)) {
       return;
     }
@@ -34566,11 +35093,65 @@ function SitesWindow({
       setForm({ open: false });
     }
   };
-  const handleDelete = () => {
-    if (!canEdit || !selected || !onDelete || busy || selected.protected) {
+  const requestDeleteSite = (site) => {
+    if (!canEdit || !onDelete || busy || site.protected) {
       return;
     }
-    openDeleteConfirm(selected);
+    openDeleteConfirm(site);
+  };
+  const handleDelete = () => {
+    if (!selected) {
+      return;
+    }
+    requestDeleteSite(selected);
+  };
+  const { openContextMenu, contextMenu } = useAdminContextMenu();
+  const openSiteRowMenu = (site, event) => {
+    onClearStatusMessage?.();
+    setSelectedId(site.id);
+    openContextMenu(
+      event,
+      [
+        {
+          kind: "item",
+          id: "edit",
+          label: "Edit",
+          accessKey: "E",
+          disabled: !canEdit || busy || !canSave,
+          onSelect: () => openEdit(site)
+        },
+        { kind: "separator", id: "site-sep" },
+        {
+          kind: "item",
+          id: "delete",
+          label: "Delete",
+          accessKey: "D",
+          icon: menuGlyph("delete"),
+          disabled: !canEdit || busy || !onDelete || Boolean(site.protected),
+          onSelect: () => requestDeleteSite(site)
+        }
+      ],
+      "Site"
+    );
+  };
+  const openSitesEmptyMenu = (event) => {
+    if (event.target.closest("tr")) {
+      return;
+    }
+    openContextMenu(
+      event,
+      [
+        {
+          kind: "item",
+          id: "new",
+          label: "New",
+          accessKey: "N",
+          disabled: !canEdit || busy || !canSave,
+          onSelect: openNew
+        }
+      ],
+      "Sites"
+    );
   };
   const confirmDeleteSite = () => {
     if (!confirmDelete || !onDelete) {
@@ -34585,7 +35166,7 @@ function SitesWindow({
   };
   const statusLeft = loading ? "Loading\u2026" : `${sites.length} site${sites.length === 1 ? "" : "s"}`;
   const statusMid = statusMessage ?? (selected ? selected.name : canEdit ? "Select a site, or choose New." : "");
-  return /* @__PURE__ */ jsx60(
+  return /* @__PURE__ */ jsx62(
     HeadingPanelWindow,
     {
       className: cn("sites-window", className),
@@ -34595,20 +35176,20 @@ function SitesWindow({
       title: "Sites",
       titleIcon: "sites",
       titleBarControls: /* @__PURE__ */ jsxs35(TitleBarControls, { children: [
-        /* @__PURE__ */ jsx60(TitleBarControl, { action: "Minimize", onClick: onMinimize }),
-        resizable ? /* @__PURE__ */ jsx60(
+        /* @__PURE__ */ jsx62(TitleBarControl, { action: "Minimize", onClick: onMinimize }),
+        resizable ? /* @__PURE__ */ jsx62(
           TitleBarControl,
           {
             action: maximized ? "Restore" : "Maximize",
             onClick: onMaximize
           }
         ) : null,
-        /* @__PURE__ */ jsx60(TitleBarControl, { action: "Close", onClick: onClose })
+        /* @__PURE__ */ jsx62(TitleBarControl, { action: "Close", onClick: onClose })
       ] }),
       onMouseDown: onActivate,
-      heading: /* @__PURE__ */ jsx60("p", { style: { margin: 0 }, children: "Multi-tenant sites bound to one or more hostnames." }),
+      heading: /* @__PURE__ */ jsx62("p", { style: { margin: 0 }, children: "Multi-tenant sites bound to one or more hostnames." }),
       actions: canEdit ? /* @__PURE__ */ jsxs35(FieldRow, { className: "justify-end", children: [
-        /* @__PURE__ */ jsx60(
+        /* @__PURE__ */ jsx62(
           Button,
           {
             type: "button",
@@ -34619,7 +35200,7 @@ function SitesWindow({
             children: "New"
           }
         ),
-        /* @__PURE__ */ jsx60(
+        /* @__PURE__ */ jsx62(
           Button,
           {
             type: "button",
@@ -34629,7 +35210,7 @@ function SitesWindow({
             children: "Edit"
           }
         ),
-        /* @__PURE__ */ jsx60(
+        /* @__PURE__ */ jsx62(
           Button,
           {
             type: "button",
@@ -34640,38 +35221,40 @@ function SitesWindow({
             children: "Delete"
           }
         ),
-        /* @__PURE__ */ jsx60(Button, { type: "button", accessKey: "c", disabled: busy, onClick: handleCancel, children: "Cancel" })
-      ] }) : /* @__PURE__ */ jsx60(FieldRow, { className: "justify-end", children: /* @__PURE__ */ jsx60(Button, { type: "button", accessKey: "c", onClick: handleCancel, children: "Cancel" }) }),
+        /* @__PURE__ */ jsx62(Button, { type: "button", accessKey: "c", disabled: busy, onClick: handleCancel, children: "Cancel" })
+      ] }) : /* @__PURE__ */ jsx62(FieldRow, { className: "justify-end", children: /* @__PURE__ */ jsx62(Button, { type: "button", accessKey: "c", onClick: handleCancel, children: "Cancel" }) }),
       statusBar: /* @__PURE__ */ jsxs35(StatusBar, { children: [
-        /* @__PURE__ */ jsx60(StatusBarField, { children: statusLeft }),
-        /* @__PURE__ */ jsx60(StatusBarField, { className: "description", children: statusMid }),
-        /* @__PURE__ */ jsx60(StatusBarField, {})
+        /* @__PURE__ */ jsx62(StatusBarField, { children: statusLeft }),
+        /* @__PURE__ */ jsx62(StatusBarField, { className: "description", children: statusMid }),
+        /* @__PURE__ */ jsx62(StatusBarField, {})
       ] }),
-      children: /* @__PURE__ */ jsxs35(Fragment15, { children: [
-        /* @__PURE__ */ jsx60(
+      children: /* @__PURE__ */ jsxs35(Fragment16, { children: [
+        /* @__PURE__ */ jsx62(
           SunkenPanel,
           {
             scrollable: true,
             tone: "white",
             style: tableMinHeight != null ? { minHeight: tableMinHeight } : void 0,
-            children: loading && sites.length === 0 ? /* @__PURE__ */ jsx60("p", { style: { margin: 8 }, children: "Loading sites\u2026" }) : sites.length === 0 ? /* @__PURE__ */ jsx60("p", { style: { margin: 8 }, children: "No sites yet." }) : /* @__PURE__ */ jsxs35(Table, { "aria-label": "Sites", children: [
-              /* @__PURE__ */ jsx60("thead", { children: /* @__PURE__ */ jsxs35("tr", { children: [
-                /* @__PURE__ */ jsx60("th", { children: "Name" }),
-                /* @__PURE__ */ jsx60("th", { children: "Slug" }),
-                /* @__PURE__ */ jsx60("th", { children: "Hosts" }),
-                /* @__PURE__ */ jsx60("th", { children: "Status" })
+            onContextMenu: openSitesEmptyMenu,
+            children: loading && sites.length === 0 ? /* @__PURE__ */ jsx62("p", { style: { margin: 8 }, children: "Loading sites\u2026" }) : sites.length === 0 ? /* @__PURE__ */ jsx62("p", { style: { margin: 8 }, children: "No sites yet." }) : /* @__PURE__ */ jsxs35(Table, { "aria-label": "Sites", children: [
+              /* @__PURE__ */ jsx62("thead", { children: /* @__PURE__ */ jsxs35("tr", { children: [
+                /* @__PURE__ */ jsx62("th", { children: "Name" }),
+                /* @__PURE__ */ jsx62("th", { children: "Slug" }),
+                /* @__PURE__ */ jsx62("th", { children: "Hosts" }),
+                /* @__PURE__ */ jsx62("th", { children: "Status" })
               ] }) }),
-              /* @__PURE__ */ jsx60("tbody", { children: sites.map((site) => /* @__PURE__ */ jsxs35(
+              /* @__PURE__ */ jsx62("tbody", { children: sites.map((site) => /* @__PURE__ */ jsxs35(
                 TableRow,
                 {
                   highlighted: selectedId === site.id,
                   onClick: () => selectSite(site.id),
                   onDoubleClick: () => openEdit(site),
+                  onContextMenu: (event) => openSiteRowMenu(site, event),
                   children: [
-                    /* @__PURE__ */ jsx60("td", { children: site.name }),
-                    /* @__PURE__ */ jsx60("td", { children: site.slug }),
-                    /* @__PURE__ */ jsx60("td", { children: site.hostCount }),
-                    /* @__PURE__ */ jsx60("td", { children: site.enabled ? "Enabled" : "Disabled" })
+                    /* @__PURE__ */ jsx62("td", { children: site.name }),
+                    /* @__PURE__ */ jsx62("td", { children: site.slug }),
+                    /* @__PURE__ */ jsx62("td", { children: site.hostCount }),
+                    /* @__PURE__ */ jsx62("td", { children: site.enabled ? "Enabled" : "Disabled" })
                   ]
                 },
                 site.id
@@ -34679,7 +35262,7 @@ function SitesWindow({
             ] })
           }
         ),
-        form.open ? /* @__PURE__ */ jsx60(DesktopModal, { dingSoundUrl, children: /* @__PURE__ */ jsx60(
+        form.open ? /* @__PURE__ */ jsx62(DesktopModal, { dingSoundUrl, children: /* @__PURE__ */ jsx62(
           SiteFormDialog,
           {
             mode: form.mode,
@@ -34707,7 +35290,7 @@ function SitesWindow({
           },
           `${form.mode}-${form.siteId ?? "new"}`
         ) }) : null,
-        pendingAccessResetUnassign != null ? /* @__PURE__ */ jsx60(DesktopModal, { layer: "alert", dingSoundUrl, children: /* @__PURE__ */ jsx60(
+        pendingAccessResetUnassign != null ? /* @__PURE__ */ jsx62(DesktopModal, { layer: "alert", dingSoundUrl, children: /* @__PURE__ */ jsx62(
           MessageDialog,
           {
             type: "warning",
@@ -34719,7 +35302,7 @@ function SitesWindow({
             onConfirm: confirmAccessResetUnassign
           }
         ) }) : null,
-        confirmDelete ? /* @__PURE__ */ jsx60(DesktopModal, { layer: "alert", dingSoundUrl, children: /* @__PURE__ */ jsx60(
+        confirmDelete ? /* @__PURE__ */ jsx62(DesktopModal, { layer: "alert", dingSoundUrl, children: /* @__PURE__ */ jsx62(
           MessageDialog,
           {
             type: "question",
@@ -34729,7 +35312,7 @@ function SitesWindow({
             onConfirm: confirmDeleteSite
           }
         ) }) : null,
-        alert ? /* @__PURE__ */ jsx60(DesktopModal, { layer: "alert", dingSoundUrl, children: /* @__PURE__ */ jsx60(
+        alert ? /* @__PURE__ */ jsx62(DesktopModal, { layer: "alert", dingSoundUrl, children: /* @__PURE__ */ jsx62(
           MessageDialog,
           {
             type: "error",
@@ -34737,18 +35320,25 @@ function SitesWindow({
             message: alert.message,
             onClose: closeAlert
           }
-        ) }) : null
+        ) }) : null,
+        contextMenu
       ] })
     }
   );
 }
 
 // src/admin/components/HostsWindow/HostsWindow.tsx
-import { useCallback as useCallback7, useEffect as useEffect21, useLayoutEffect as useLayoutEffect9, useRef as useRef11, useState as useState20 } from "react";
+import {
+  useCallback as useCallback8,
+  useEffect as useEffect22,
+  useLayoutEffect as useLayoutEffect10,
+  useRef as useRef13,
+  useState as useState22
+} from "react";
 
 // src/admin/components/HostsWindow/HostFormDialog.tsx
-import { useEffect as useEffect20, useId as useId7, useState as useState19 } from "react";
-import { jsx as jsx61, jsxs as jsxs36 } from "react/jsx-runtime";
+import { useEffect as useEffect21, useId as useId7, useState as useState21 } from "react";
+import { jsx as jsx63, jsxs as jsxs36 } from "react/jsx-runtime";
 function HostFormDialog({
   mode,
   initial,
@@ -34767,21 +35357,21 @@ function HostFormDialog({
   const siteSelectId = useId7();
   const surfaceId = useId7();
   const enabledId = useId7();
-  const [host, setHost] = useState19(initial?.host ?? "");
-  const [siteId, setSiteId] = useState19(initial?.siteId ?? null);
-  const [surface, setSurface] = useState19(initial?.surface ?? "site");
-  const [enabled, setEnabled] = useState19(initial?.enabled ?? true);
-  const [localErrors, setLocalErrors] = useState19({});
+  const [host, setHost] = useState21(initial?.host ?? "");
+  const [siteId, setSiteId] = useState21(initial?.siteId ?? null);
+  const [surface, setSurface] = useState21(initial?.surface ?? "site");
+  const [enabled, setEnabled] = useState21(initial?.enabled ?? true);
+  const [localErrors, setLocalErrors] = useState21({});
   const selectedSite = sites.find((site) => site.id === siteId);
   const hostProtected = Boolean(initial?.protected);
   const siteSelectLocked = mode === "new" || hostProtected || mode === "edit" && initial?.verification === "pending";
   const isMainSelected = siteId != null && selectedSite?.slug === MAIN_SITE_SLUG;
   const otherAdminExists = adminSurfaceHostId != null && adminSurfaceHostId !== initial?.hostId;
   const surfaceSelectable = mode === "edit" && !hostProtected && !siteSelectLocked && siteId != null && isMainSelected && !otherAdminExists;
-  useEffect20(() => {
+  useEffect21(() => {
     setLocalErrors({});
   }, [fieldErrors]);
-  useEffect20(() => {
+  useEffect21(() => {
     if (!surfaceSelectable && surface !== "site") {
       setSurface("site");
     }
@@ -34851,17 +35441,17 @@ function HostFormDialog({
     }
     onSave(payload);
   };
-  return /* @__PURE__ */ jsx61(
+  return /* @__PURE__ */ jsx63(
     PaneWindowShell,
     {
       className: cn("host-form-dialog", "site-form-dialog", className),
       width: 420,
       title,
       titleIcon: "hosts",
-      titleBarControls: /* @__PURE__ */ jsx61(TitleBarControls, { children: /* @__PURE__ */ jsx61(TitleBarControl, { action: "Close", onClick: onClose }) }),
+      titleBarControls: /* @__PURE__ */ jsx63(TitleBarControls, { children: /* @__PURE__ */ jsx63(TitleBarControl, { action: "Close", onClick: onClose }) }),
       children: /* @__PURE__ */ jsxs36("form", { className: "site-form-dialog-form", onSubmit: handleSubmit, noValidate: true, children: [
         /* @__PURE__ */ jsxs36(WindowBody, { children: [
-          /* @__PURE__ */ jsx61(FieldRow, { children: /* @__PURE__ */ jsx61(
+          /* @__PURE__ */ jsx63(FieldRow, { children: /* @__PURE__ */ jsx63(
             TextBox,
             {
               id: hostId,
@@ -34873,7 +35463,7 @@ function HostFormDialog({
               onChange: (event) => setHost(event.target.value)
             }
           ) }),
-          /* @__PURE__ */ jsx61(FieldRow, { children: /* @__PURE__ */ jsxs36(
+          /* @__PURE__ */ jsx63(FieldRow, { children: /* @__PURE__ */ jsxs36(
             Select,
             {
               id: siteSelectId,
@@ -34888,12 +35478,12 @@ function HostFormDialog({
                 setSiteId(value === "" ? null : Number(value));
               },
               children: [
-                /* @__PURE__ */ jsx61("option", { value: "", children: "None" }),
-                sites.map((site) => /* @__PURE__ */ jsx61("option", { value: site.id, children: site.name }, site.id))
+                /* @__PURE__ */ jsx63("option", { value: "", children: "None" }),
+                sites.map((site) => /* @__PURE__ */ jsx63("option", { value: site.id, children: site.name }, site.id))
               ]
             }
           ) }),
-          /* @__PURE__ */ jsx61(FieldRow, { children: /* @__PURE__ */ jsxs36(
+          /* @__PURE__ */ jsx63(FieldRow, { children: /* @__PURE__ */ jsxs36(
             Select,
             {
               id: surfaceId,
@@ -34905,12 +35495,12 @@ function HostFormDialog({
               "aria-invalid": Boolean(errors.surface) || void 0,
               onChange: (event) => setSurface(event.target.value),
               children: [
-                /* @__PURE__ */ jsx61("option", { value: "site", children: "site" }),
-                surfaceSelectable ? /* @__PURE__ */ jsx61("option", { value: "admin", children: "admin" }) : null
+                /* @__PURE__ */ jsx63("option", { value: "site", children: "site" }),
+                surfaceSelectable ? /* @__PURE__ */ jsx63("option", { value: "admin", children: "admin" }) : null
               ]
             }
           ) }),
-          /* @__PURE__ */ jsx61(FieldRow, { children: /* @__PURE__ */ jsx61(
+          /* @__PURE__ */ jsx63(FieldRow, { children: /* @__PURE__ */ jsx63(
             Checkbox,
             {
               id: enabledId,
@@ -34925,8 +35515,8 @@ function HostFormDialog({
           ) })
         ] }),
         /* @__PURE__ */ jsxs36(FieldRow, { className: "justify-end site-form-dialog-actions", children: [
-          /* @__PURE__ */ jsx61(Button, { type: "submit", isDefault: true, accessKey: "o", loading: saving, children: "OK" }),
-          /* @__PURE__ */ jsx61(Button, { type: "button", accessKey: "c", disabled: saving, onClick: onClose, children: "Cancel" })
+          /* @__PURE__ */ jsx63(Button, { type: "submit", isDefault: true, accessKey: "o", loading: saving, children: "OK" }),
+          /* @__PURE__ */ jsx63(Button, { type: "button", accessKey: "c", disabled: saving, onClick: onClose, children: "Cancel" })
         ] })
       ] })
     }
@@ -34934,7 +35524,7 @@ function HostFormDialog({
 }
 
 // src/admin/components/HostsWindow/HostsWindow.tsx
-import { Fragment as Fragment16, jsx as jsx62, jsxs as jsxs37 } from "react/jsx-runtime";
+import { Fragment as Fragment17, jsx as jsx64, jsxs as jsxs37 } from "react/jsx-runtime";
 function formatSaveErrors2(formError, fieldErrors) {
   const parts = [
     formError,
@@ -34983,18 +35573,18 @@ function HostsWindow({
   width = 640,
   tableMinHeight
 }) {
-  const [selectedId, setSelectedId] = useState20(null);
-  const [form, setForm] = useState20({ open: false });
-  const [showFormErrors, setShowFormErrors] = useState20(false);
-  const [alert, setAlert] = useState20(null);
-  const [confirmDelete, setConfirmDelete] = useState20(null);
-  const [pendingAccessReset, setPendingAccessReset] = useState20(null);
-  const wasSavingRef = useRef11(false);
-  const alertSoundKeyRef = useRef11(null);
-  const confirmSoundKeyRef = useRef11(null);
-  const accessResetSoundKeyRef = useRef11(null);
-  const appliedPreferIdRef = useRef11(null);
-  const showErrorAlert = useCallback7(
+  const [selectedId, setSelectedId] = useState22(null);
+  const [form, setForm] = useState22({ open: false });
+  const [showFormErrors, setShowFormErrors] = useState22(false);
+  const [alert, setAlert] = useState22(null);
+  const [confirmDelete, setConfirmDelete] = useState22(null);
+  const [pendingAccessReset, setPendingAccessReset] = useState22(null);
+  const wasSavingRef = useRef13(false);
+  const alertSoundKeyRef = useRef13(null);
+  const confirmSoundKeyRef = useRef13(null);
+  const accessResetSoundKeyRef = useRef13(null);
+  const appliedPreferIdRef = useRef13(null);
+  const showErrorAlert = useCallback8(
     (message, title = "Error") => {
       const key = `${title}\0${message}`;
       setAlert({ title, message });
@@ -35006,13 +35596,13 @@ function HostsWindow({
     },
     [errorSoundUrl]
   );
-  const closeAlert = useCallback7(() => {
+  const closeAlert = useCallback8(() => {
     setAlert(null);
     alertSoundKeyRef.current = null;
     onClearFormError?.();
     onAlertClose?.();
   }, [onAlertClose, onClearFormError]);
-  const openDeleteConfirm = useCallback7(
+  const openDeleteConfirm = useCallback8(
     (host) => {
       const resetsAccessMode = host.surface === "admin" && adminAccess !== "path";
       const key = `delete\0${host.id}\0${resetsAccessMode ? "reset" : "plain"}`;
@@ -35025,11 +35615,11 @@ function HostsWindow({
     },
     [adminAccess, dingSoundUrl]
   );
-  const closeDeleteConfirm = useCallback7(() => {
+  const closeDeleteConfirm = useCallback8(() => {
     setConfirmDelete(null);
     confirmSoundKeyRef.current = null;
   }, []);
-  const openAccessResetConfirm = useCallback7(
+  const openAccessResetConfirm = useCallback8(
     (payload) => {
       const key = `access-reset\0${payload.hostId ?? "new"}\0${payload.surface}\0${payload.enabled}\0${payload.siteId}`;
       setPendingAccessReset(payload);
@@ -35041,11 +35631,11 @@ function HostsWindow({
     },
     [errorSoundUrl]
   );
-  const closeAccessResetConfirm = useCallback7(() => {
+  const closeAccessResetConfirm = useCallback8(() => {
     setPendingAccessReset(null);
     accessResetSoundKeyRef.current = null;
   }, []);
-  const confirmAccessResetSave = useCallback7(() => {
+  const confirmAccessResetSave = useCallback8(() => {
     if (!pendingAccessReset) {
       return;
     }
@@ -35054,7 +35644,7 @@ function HostsWindow({
     setShowFormErrors(true);
     onSave?.(payload);
   }, [pendingAccessReset, closeAccessResetConfirm, onSave]);
-  useEffect21(() => {
+  useEffect22(() => {
     if (preferSelectedId == null) {
       appliedPreferIdRef.current = null;
       return;
@@ -35067,17 +35657,17 @@ function HostsWindow({
       appliedPreferIdRef.current = preferSelectedId;
     }
   }, [preferSelectedId, hosts]);
-  useEffect21(() => {
+  useEffect22(() => {
     if (selectedId != null && !hosts.some((row) => row.id === selectedId)) {
       setSelectedId(null);
     }
   }, [hosts, selectedId]);
-  useEffect21(() => {
+  useEffect22(() => {
     if (confirmDelete != null && !hosts.some((row) => row.id === confirmDelete.host.id)) {
       closeDeleteConfirm();
     }
   }, [hosts, confirmDelete, closeDeleteConfirm]);
-  useEffect21(() => {
+  useEffect22(() => {
     const hadErrors = Boolean(formError) || Boolean(fieldErrors && Object.keys(fieldErrors).length > 0);
     if (wasSavingRef.current && !saving && form.open && !hadErrors) {
       setForm({ open: false });
@@ -35085,13 +35675,13 @@ function HostsWindow({
     }
     wasSavingRef.current = saving;
   }, [saving, form.open, formError, fieldErrors]);
-  useLayoutEffect9(() => {
+  useLayoutEffect10(() => {
     if (!error || loading) {
       return;
     }
     showErrorAlert(error);
   }, [error, loading, showErrorAlert]);
-  useEffect21(() => {
+  useEffect22(() => {
     if (!formError && !(form.open && showFormErrors)) {
       return;
     }
@@ -35164,11 +35754,17 @@ function HostsWindow({
     setShowFormErrors(true);
     onSave?.(payload);
   };
-  const handleDelete = () => {
-    if (!canEdit || !selected || !onDelete || busy || selected.protected) {
+  const requestDeleteHost = (host) => {
+    if (!canEdit || !onDelete || busy || host.protected) {
       return;
     }
-    openDeleteConfirm(selected);
+    openDeleteConfirm(host);
+  };
+  const handleDelete = () => {
+    if (!selected) {
+      return;
+    }
+    requestDeleteHost(selected);
   };
   const confirmDeleteHost = () => {
     if (!confirmDelete || !onDelete) {
@@ -35178,19 +35774,82 @@ function HostsWindow({
     closeDeleteConfirm();
     onDelete(target);
   };
-  const handleVerify = () => {
-    if (!canVerifySelected || !selected || !onVerify) {
+  const verifyHost = (host) => {
+    if (!onVerify || host.verification !== "pending" || busy) {
       return;
     }
     onClearStatusMessage?.();
-    onVerify(selected);
+    onVerify(host);
+  };
+  const handleVerify = () => {
+    if (!selected) {
+      return;
+    }
+    verifyHost(selected);
+  };
+  const { openContextMenu, contextMenu } = useAdminContextMenu();
+  const openHostRowMenu = (host, event) => {
+    onClearStatusMessage?.();
+    onClearFormError?.();
+    setSelectedId(host.id);
+    openContextMenu(
+      event,
+      [
+        {
+          kind: "item",
+          id: "edit",
+          label: "Edit",
+          accessKey: "E",
+          disabled: !canEdit || busy || !canSave,
+          onSelect: () => openEdit(host)
+        },
+        {
+          kind: "item",
+          id: "verify",
+          label: "Verify",
+          accessKey: "V",
+          disabled: !onVerify || host.verification !== "pending" || busy,
+          onSelect: () => verifyHost(host)
+        },
+        { kind: "separator", id: "host-sep" },
+        {
+          kind: "item",
+          id: "delete",
+          label: "Delete",
+          accessKey: "D",
+          icon: menuGlyph("delete"),
+          disabled: !canEdit || busy || !onDelete || Boolean(host.protected),
+          onSelect: () => requestDeleteHost(host)
+        }
+      ],
+      "Host"
+    );
+  };
+  const openHostsEmptyMenu = (event) => {
+    if (event.target.closest("tr")) {
+      return;
+    }
+    openContextMenu(
+      event,
+      [
+        {
+          kind: "item",
+          id: "new",
+          label: "New",
+          accessKey: "N",
+          disabled: !canEdit || busy || !canSave,
+          onSelect: openNew
+        }
+      ],
+      "Hosts"
+    );
   };
   const handleCancel = () => {
     (onCancel ?? onClose)();
   };
   const statusLeft = loading ? "Loading\u2026" : `${hosts.length} host${hosts.length === 1 ? "" : "s"}`;
   const statusMid = statusMessage ?? (selected ? selected.host : canEdit ? "Select a host, or choose New." : "");
-  return /* @__PURE__ */ jsx62(
+  return /* @__PURE__ */ jsx64(
     HeadingPanelWindow,
     {
       className: cn("hosts-window", className),
@@ -35200,20 +35859,20 @@ function HostsWindow({
       title: "Hosts",
       titleIcon: "hosts",
       titleBarControls: /* @__PURE__ */ jsxs37(TitleBarControls, { children: [
-        /* @__PURE__ */ jsx62(TitleBarControl, { action: "Minimize", onClick: onMinimize }),
-        resizable ? /* @__PURE__ */ jsx62(
+        /* @__PURE__ */ jsx64(TitleBarControl, { action: "Minimize", onClick: onMinimize }),
+        resizable ? /* @__PURE__ */ jsx64(
           TitleBarControl,
           {
             action: maximized ? "Restore" : "Maximize",
             onClick: onMaximize
           }
         ) : null,
-        /* @__PURE__ */ jsx62(TitleBarControl, { action: "Close", onClick: onClose })
+        /* @__PURE__ */ jsx64(TitleBarControl, { action: "Close", onClick: onClose })
       ] }),
       onMouseDown: onActivate,
-      heading: /* @__PURE__ */ jsx62("p", { style: { margin: 0 }, children: "Domain names bound to sites (admin, site, or API surfaces)." }),
+      heading: /* @__PURE__ */ jsx64("p", { style: { margin: 0 }, children: "Domain names bound to sites (admin, site, or API surfaces)." }),
       actions: canEdit ? /* @__PURE__ */ jsxs37(FieldRow, { className: "justify-end", children: [
-        /* @__PURE__ */ jsx62(
+        /* @__PURE__ */ jsx64(
           Button,
           {
             type: "button",
@@ -35224,7 +35883,7 @@ function HostsWindow({
             children: "New"
           }
         ),
-        /* @__PURE__ */ jsx62(
+        /* @__PURE__ */ jsx64(
           Button,
           {
             type: "button",
@@ -35234,7 +35893,7 @@ function HostsWindow({
             children: "Edit"
           }
         ),
-        /* @__PURE__ */ jsx62(
+        /* @__PURE__ */ jsx64(
           Button,
           {
             type: "button",
@@ -35245,7 +35904,7 @@ function HostsWindow({
             children: "Verify"
           }
         ),
-        /* @__PURE__ */ jsx62(
+        /* @__PURE__ */ jsx64(
           Button,
           {
             type: "button",
@@ -35256,40 +35915,42 @@ function HostsWindow({
             children: "Delete"
           }
         ),
-        /* @__PURE__ */ jsx62(Button, { type: "button", accessKey: "c", disabled: busy, onClick: handleCancel, children: "Cancel" })
-      ] }) : /* @__PURE__ */ jsx62(FieldRow, { className: "justify-end", children: /* @__PURE__ */ jsx62(Button, { type: "button", accessKey: "c", onClick: handleCancel, children: "Cancel" }) }),
+        /* @__PURE__ */ jsx64(Button, { type: "button", accessKey: "c", disabled: busy, onClick: handleCancel, children: "Cancel" })
+      ] }) : /* @__PURE__ */ jsx64(FieldRow, { className: "justify-end", children: /* @__PURE__ */ jsx64(Button, { type: "button", accessKey: "c", onClick: handleCancel, children: "Cancel" }) }),
       statusBar: /* @__PURE__ */ jsxs37(StatusBar, { children: [
-        /* @__PURE__ */ jsx62(StatusBarField, { children: statusLeft }),
-        /* @__PURE__ */ jsx62(StatusBarField, { className: "description", children: statusMid }),
-        /* @__PURE__ */ jsx62(StatusBarField, {})
+        /* @__PURE__ */ jsx64(StatusBarField, { children: statusLeft }),
+        /* @__PURE__ */ jsx64(StatusBarField, { className: "description", children: statusMid }),
+        /* @__PURE__ */ jsx64(StatusBarField, {})
       ] }),
-      children: /* @__PURE__ */ jsxs37(Fragment16, { children: [
-        /* @__PURE__ */ jsx62(
+      children: /* @__PURE__ */ jsxs37(Fragment17, { children: [
+        /* @__PURE__ */ jsx64(
           SunkenPanel,
           {
             scrollable: true,
             tone: "white",
             style: tableMinHeight != null ? { minHeight: tableMinHeight } : void 0,
-            children: loading && hosts.length === 0 ? /* @__PURE__ */ jsx62("p", { style: { margin: 8 }, children: "Loading hosts\u2026" }) : hosts.length === 0 ? /* @__PURE__ */ jsx62("p", { style: { margin: 8 }, children: "No hosts yet." }) : /* @__PURE__ */ jsxs37(Table, { "aria-label": "Hosts", children: [
-              /* @__PURE__ */ jsx62("thead", { children: /* @__PURE__ */ jsxs37("tr", { children: [
-                /* @__PURE__ */ jsx62("th", { children: "Hostname" }),
-                /* @__PURE__ */ jsx62("th", { children: "Site" }),
-                /* @__PURE__ */ jsx62("th", { children: "Surface" }),
-                /* @__PURE__ */ jsx62("th", { children: "Verification" }),
-                /* @__PURE__ */ jsx62("th", { children: "Status" })
+            onContextMenu: openHostsEmptyMenu,
+            children: loading && hosts.length === 0 ? /* @__PURE__ */ jsx64("p", { style: { margin: 8 }, children: "Loading hosts\u2026" }) : hosts.length === 0 ? /* @__PURE__ */ jsx64("p", { style: { margin: 8 }, children: "No hosts yet." }) : /* @__PURE__ */ jsxs37(Table, { "aria-label": "Hosts", children: [
+              /* @__PURE__ */ jsx64("thead", { children: /* @__PURE__ */ jsxs37("tr", { children: [
+                /* @__PURE__ */ jsx64("th", { children: "Hostname" }),
+                /* @__PURE__ */ jsx64("th", { children: "Site" }),
+                /* @__PURE__ */ jsx64("th", { children: "Surface" }),
+                /* @__PURE__ */ jsx64("th", { children: "Verification" }),
+                /* @__PURE__ */ jsx64("th", { children: "Status" })
               ] }) }),
-              /* @__PURE__ */ jsx62("tbody", { children: hosts.map((row) => /* @__PURE__ */ jsxs37(
+              /* @__PURE__ */ jsx64("tbody", { children: hosts.map((row) => /* @__PURE__ */ jsxs37(
                 TableRow,
                 {
                   highlighted: selectedId === row.id,
                   onClick: () => selectHost(row.id),
                   onDoubleClick: () => openEdit(row),
+                  onContextMenu: (event) => openHostRowMenu(row, event),
                   children: [
-                    /* @__PURE__ */ jsx62("td", { children: row.host }),
-                    /* @__PURE__ */ jsx62("td", { children: row.siteName?.trim() ? row.siteName : "\u2014" }),
-                    /* @__PURE__ */ jsx62("td", { children: row.surface }),
-                    /* @__PURE__ */ jsx62("td", { children: row.verification }),
-                    /* @__PURE__ */ jsx62("td", { children: row.enabled ? "Enabled" : "Disabled" })
+                    /* @__PURE__ */ jsx64("td", { children: row.host }),
+                    /* @__PURE__ */ jsx64("td", { children: row.siteName?.trim() ? row.siteName : "\u2014" }),
+                    /* @__PURE__ */ jsx64("td", { children: row.surface }),
+                    /* @__PURE__ */ jsx64("td", { children: row.verification }),
+                    /* @__PURE__ */ jsx64("td", { children: row.enabled ? "Enabled" : "Disabled" })
                   ]
                 },
                 row.id
@@ -35297,7 +35958,7 @@ function HostsWindow({
             ] })
           }
         ),
-        form.open ? /* @__PURE__ */ jsx62(DesktopModal, { dingSoundUrl, children: /* @__PURE__ */ jsx62(
+        form.open ? /* @__PURE__ */ jsx64(DesktopModal, { dingSoundUrl, children: /* @__PURE__ */ jsx64(
           HostFormDialog,
           {
             mode: form.mode,
@@ -35323,7 +35984,7 @@ function HostsWindow({
           },
           `${form.mode}-${form.hostId ?? "new"}`
         ) }) : null,
-        pendingAccessReset ? /* @__PURE__ */ jsx62(DesktopModal, { layer: "alert", dingSoundUrl, children: /* @__PURE__ */ jsx62(
+        pendingAccessReset ? /* @__PURE__ */ jsx64(DesktopModal, { layer: "alert", dingSoundUrl, children: /* @__PURE__ */ jsx64(
           MessageDialog,
           {
             type: "warning",
@@ -35335,7 +35996,7 @@ function HostsWindow({
             onConfirm: confirmAccessResetSave
           }
         ) }) : null,
-        confirmDelete ? /* @__PURE__ */ jsx62(DesktopModal, { layer: "alert", dingSoundUrl, children: /* @__PURE__ */ jsx62(
+        confirmDelete ? /* @__PURE__ */ jsx64(DesktopModal, { layer: "alert", dingSoundUrl, children: /* @__PURE__ */ jsx64(
           MessageDialog,
           {
             type: confirmDelete.resetsAccessMode ? "warning" : "question",
@@ -35347,7 +36008,7 @@ ${DELETE_ADMIN_HOST_ACCESS_RESET_WARNING}` : `Delete host \u201C${confirmDelete.
             onConfirm: confirmDeleteHost
           }
         ) }) : null,
-        alert ? /* @__PURE__ */ jsx62(DesktopModal, { layer: "alert", dingSoundUrl, children: /* @__PURE__ */ jsx62(
+        alert ? /* @__PURE__ */ jsx64(DesktopModal, { layer: "alert", dingSoundUrl, children: /* @__PURE__ */ jsx64(
           MessageDialog,
           {
             type: "error",
@@ -35355,15 +36016,16 @@ ${DELETE_ADMIN_HOST_ACCESS_RESET_WARNING}` : `Delete host \u201C${confirmDelete.
             message: alert.message,
             onClose: closeAlert
           }
-        ) }) : null
+        ) }) : null,
+        contextMenu
       ] })
     }
   );
 }
 
 // src/admin/components/SettingsWindow/SettingsWindow.tsx
-import { useEffect as useEffect22, useLayoutEffect as useLayoutEffect10, useRef as useRef12, useState as useState21 } from "react";
-import { jsx as jsx63, jsxs as jsxs38 } from "react/jsx-runtime";
+import { useEffect as useEffect23, useLayoutEffect as useLayoutEffect11, useRef as useRef14, useState as useState23 } from "react";
+import { jsx as jsx65, jsxs as jsxs38 } from "react/jsx-runtime";
 var ACCESS_SWITCH_WARNING = "Changing admin access mode will discard unfinished work in this session.\nYou will need to sign in again on the new admin login page.";
 function SettingsWindow({
   adminAccess = "path",
@@ -35392,32 +36054,32 @@ function SettingsWindow({
   style,
   width = 420
 }) {
-  const [draft, setDraft] = useState21(adminAccess);
-  const [toolbarDraft, setToolbarDraft] = useState21(symfonyDebugToolbar);
-  const [pendingAccess, setPendingAccess] = useState21(
+  const [draft, setDraft] = useState23(adminAccess);
+  const [toolbarDraft, setToolbarDraft] = useState23(symfonyDebugToolbar);
+  const [pendingAccess, setPendingAccess] = useState23(
     null
   );
-  const [alert, setAlert] = useState21(null);
-  const soundedFor = useRef12(null);
-  const warnedFor = useRef12(null);
+  const [alert, setAlert] = useState23(null);
+  const soundedFor = useRef14(null);
+  const warnedFor = useRef14(null);
   const handleCancel = onCancel ?? onClose;
   const busy = loading || saving;
   const showAlert = Boolean(alert);
   const showSwitchWarning = pendingAccess != null && !showAlert;
   const toolbarChecked = symfonyDebugToolbarEditable ? toolbarDraft : false;
   const toolbarDisabled = !symfonyDebugToolbarEditable || !canEdit || busy;
-  useEffect22(() => {
+  useEffect23(() => {
     setDraft(adminAccess);
   }, [adminAccess]);
-  useEffect22(() => {
+  useEffect23(() => {
     setToolbarDraft(symfonyDebugToolbar);
   }, [symfonyDebugToolbar]);
-  useEffect22(() => {
+  useEffect23(() => {
     if (draft === "domain" && !domainAvailable) {
       setDraft("path");
     }
   }, [domainAvailable, draft]);
-  useEffect22(() => {
+  useEffect23(() => {
     if (!error) {
       return;
     }
@@ -35425,7 +36087,7 @@ function SettingsWindow({
     setToolbarDraft(symfonyDebugToolbar);
     setAlert(error);
   }, [error, symfonyDebugToolbar]);
-  useLayoutEffect10(() => {
+  useLayoutEffect11(() => {
     if (!alert) {
       soundedFor.current = null;
       return;
@@ -35436,7 +36098,7 @@ function SettingsWindow({
     soundedFor.current = alert;
     playAdminSound("chord", errorSoundUrl);
   }, [alert, errorSoundUrl]);
-  useLayoutEffect10(() => {
+  useLayoutEffect11(() => {
     if (!pendingAccess) {
       warnedFor.current = null;
       return;
@@ -35491,26 +36153,26 @@ function SettingsWindow({
       title: "Settings",
       titleIcon: "settings",
       titleBarControls: /* @__PURE__ */ jsxs38(TitleBarControls, { children: [
-        /* @__PURE__ */ jsx63(TitleBarControl, { action: "Minimize", onClick: onMinimize }),
-        resizable ? /* @__PURE__ */ jsx63(
+        /* @__PURE__ */ jsx65(TitleBarControl, { action: "Minimize", onClick: onMinimize }),
+        resizable ? /* @__PURE__ */ jsx65(
           TitleBarControl,
           {
             action: maximized ? "Restore" : "Maximize",
             onClick: onMaximize
           }
         ) : null,
-        /* @__PURE__ */ jsx63(TitleBarControl, { action: "Close", onClick: onClose })
+        /* @__PURE__ */ jsx65(TitleBarControl, { action: "Close", onClick: onClose })
       ] }),
       onMouseDown: onActivate,
-      actions: /* @__PURE__ */ jsx63(FieldRow, { className: "justify-end", children: /* @__PURE__ */ jsx63(Button, { type: "button", accessKey: "c", disabled: busy, onClick: handleCancel, children: "Cancel" }) }),
+      actions: /* @__PURE__ */ jsx65(FieldRow, { className: "justify-end", children: /* @__PURE__ */ jsx65(Button, { type: "button", accessKey: "c", disabled: busy, onClick: handleCancel, children: "Cancel" }) }),
       statusBar: /* @__PURE__ */ jsxs38(StatusBar, { children: [
-        /* @__PURE__ */ jsx63(StatusBarField, { children: loading ? "Loading\u2026" : domainAvailable ? "Domain available" : "Path only" }),
-        /* @__PURE__ */ jsx63(StatusBarField, { className: "description", children: statusMessage ?? "" }),
-        /* @__PURE__ */ jsx63(StatusBarField, {})
+        /* @__PURE__ */ jsx65(StatusBarField, { children: loading ? "Loading\u2026" : domainAvailable ? "Domain available" : "Path only" }),
+        /* @__PURE__ */ jsx65(StatusBarField, { className: "description", children: statusMessage ?? "" }),
+        /* @__PURE__ */ jsx65(StatusBarField, {})
       ] }),
       children: [
-        /* @__PURE__ */ jsx63(GroupBox, { legend: "Admin access", children: /* @__PURE__ */ jsxs38(FieldRow, { children: [
-          /* @__PURE__ */ jsx63(
+        /* @__PURE__ */ jsx65(GroupBox, { legend: "Admin access", children: /* @__PURE__ */ jsxs38(FieldRow, { children: [
+          /* @__PURE__ */ jsx65(
             Radio,
             {
               id: "settings-admin-access-domain",
@@ -35521,7 +36183,7 @@ function SettingsWindow({
               onChange: () => requestAccessChange("domain")
             }
           ),
-          /* @__PURE__ */ jsx63(
+          /* @__PURE__ */ jsx65(
             Radio,
             {
               id: "settings-admin-access-path",
@@ -35533,7 +36195,7 @@ function SettingsWindow({
             }
           )
         ] }) }),
-        /* @__PURE__ */ jsx63(GroupBox, { legend: "Symfony", style: { marginTop: 12 }, children: /* @__PURE__ */ jsx63(FieldRow, { children: /* @__PURE__ */ jsx63(
+        /* @__PURE__ */ jsx65(GroupBox, { legend: "Symfony", style: { marginTop: 12 }, children: /* @__PURE__ */ jsx65(FieldRow, { children: /* @__PURE__ */ jsx65(
           Checkbox,
           {
             id: "settings-symfony-debug-toolbar",
@@ -35543,7 +36205,7 @@ function SettingsWindow({
             onChange: (event) => requestToolbarChange(event.target.checked)
           }
         ) }) }),
-        showSwitchWarning ? /* @__PURE__ */ jsx63(DesktopModal, { layer: "alert", dingSoundUrl, children: /* @__PURE__ */ jsx63(
+        showSwitchWarning ? /* @__PURE__ */ jsx65(DesktopModal, { layer: "alert", dingSoundUrl, children: /* @__PURE__ */ jsx65(
           MessageDialog,
           {
             type: "warning",
@@ -35555,7 +36217,7 @@ function SettingsWindow({
             onConfirm: confirmAccessChange
           }
         ) }) : null,
-        showAlert ? /* @__PURE__ */ jsx63(DesktopModal, { layer: "alert", dingSoundUrl, children: /* @__PURE__ */ jsx63(
+        showAlert ? /* @__PURE__ */ jsx65(DesktopModal, { layer: "alert", dingSoundUrl, children: /* @__PURE__ */ jsx65(
           MessageDialog,
           {
             type: "error",
@@ -35573,8 +36235,8 @@ function SettingsWindow({
 }
 
 // src/admin/components/SiteSettingsWindow/SiteSettingsWindow.tsx
-import { useEffect as useEffect23, useId as useId8, useState as useState22 } from "react";
-import { Fragment as Fragment17, jsx as jsx64, jsxs as jsxs39 } from "react/jsx-runtime";
+import { useEffect as useEffect24, useId as useId8, useState as useState24 } from "react";
+import { Fragment as Fragment18, jsx as jsx66, jsxs as jsxs39 } from "react/jsx-runtime";
 function SiteSettingsWindow({
   siteName,
   name: nameProp = "",
@@ -35613,18 +36275,18 @@ function SiteSettingsWindow({
   const nameId = useId8();
   const descriptionId = useId8();
   const faviconId = useId8();
-  const [name, setName] = useState22(nameProp);
-  const [description, setDescription] = useState22(descriptionProp ?? "");
-  const [faviconIdInput, setFaviconIdInput] = useState22(
+  const [name, setName] = useState24(nameProp);
+  const [description, setDescription] = useState24(descriptionProp ?? "");
+  const [faviconIdInput, setFaviconIdInput] = useState24(
     faviconMediaId != null ? String(faviconMediaId) : ""
   );
-  const [alertMessage, setAlertMessage] = useState22(null);
-  useEffect23(() => {
+  const [alertMessage, setAlertMessage] = useState24(null);
+  useEffect24(() => {
     setName(nameProp);
     setDescription(descriptionProp ?? "");
     setFaviconIdInput(faviconMediaId != null ? String(faviconMediaId) : "");
   }, [nameProp, descriptionProp, faviconMediaId]);
-  useEffect23(() => {
+  useEffect24(() => {
     if (!error) {
       return;
     }
@@ -35664,7 +36326,7 @@ function SiteSettingsWindow({
     }
     onSave(patch);
   };
-  return /* @__PURE__ */ jsxs39(Fragment17, { children: [
+  return /* @__PURE__ */ jsxs39(Fragment18, { children: [
     /* @__PURE__ */ jsxs39(
       HeadingPanelWindow,
       {
@@ -35677,25 +36339,25 @@ function SiteSettingsWindow({
         style,
         onMouseDown: onActivate,
         titleBarControls: /* @__PURE__ */ jsxs39(TitleBarControls, { children: [
-          /* @__PURE__ */ jsx64(TitleBarControl, { action: "Minimize", onClick: onMinimize }),
-          resizable ? /* @__PURE__ */ jsx64(
+          /* @__PURE__ */ jsx66(TitleBarControl, { action: "Minimize", onClick: onMinimize }),
+          resizable ? /* @__PURE__ */ jsx66(
             TitleBarControl,
             {
               action: maximized ? "Restore" : "Maximize",
               onClick: onMaximize
             }
           ) : null,
-          /* @__PURE__ */ jsx64(TitleBarControl, { action: "Close", onClick: onClose })
+          /* @__PURE__ */ jsx66(TitleBarControl, { action: "Close", onClick: onClose })
         ] }),
         statusBar: /* @__PURE__ */ jsxs39(StatusBar, { children: [
-          /* @__PURE__ */ jsx64(StatusBarField, { children: loading ? "Loading\u2026" : saving ? "Saving\u2026" : statusMessage ? statusMessage : dirty ? "Unsaved changes" : "Ready" }),
-          statusMessage ? /* @__PURE__ */ jsx64(StatusBarField, { children: /* @__PURE__ */ jsx64(Button, { type: "button", onClick: onClearStatusMessage, children: "Clear" }) }) : null
+          /* @__PURE__ */ jsx66(StatusBarField, { children: loading ? "Loading\u2026" : saving ? "Saving\u2026" : statusMessage ? statusMessage : dirty ? "Unsaved changes" : "Ready" }),
+          statusMessage ? /* @__PURE__ */ jsx66(StatusBarField, { children: /* @__PURE__ */ jsx66(Button, { type: "button", onClick: onClearStatusMessage, children: "Clear" }) }) : null
         ] }),
         children: [
           /* @__PURE__ */ jsxs39(GroupBox, { legend: "Identity", children: [
             /* @__PURE__ */ jsxs39(FieldRow, { children: [
-              /* @__PURE__ */ jsx64("label", { htmlFor: nameId, children: "Name" }),
-              /* @__PURE__ */ jsx64(
+              /* @__PURE__ */ jsx66("label", { htmlFor: nameId, children: "Name" }),
+              /* @__PURE__ */ jsx66(
                 TextBox,
                 {
                   id: nameId,
@@ -35706,8 +36368,8 @@ function SiteSettingsWindow({
               )
             ] }),
             /* @__PURE__ */ jsxs39(FieldRow, { children: [
-              /* @__PURE__ */ jsx64("label", { htmlFor: descriptionId, children: "Description" }),
-              /* @__PURE__ */ jsx64(
+              /* @__PURE__ */ jsx66("label", { htmlFor: descriptionId, children: "Description" }),
+              /* @__PURE__ */ jsx66(
                 TextBox,
                 {
                   id: descriptionId,
@@ -35718,18 +36380,18 @@ function SiteSettingsWindow({
               )
             ] }),
             /* @__PURE__ */ jsxs39(FieldRow, { children: [
-              /* @__PURE__ */ jsx64("span", { children: "Theme" }),
-              /* @__PURE__ */ jsx64("span", { children: themeId })
+              /* @__PURE__ */ jsx66("span", { children: "Theme" }),
+              /* @__PURE__ */ jsx66("span", { children: themeId })
             ] }),
             isProtected ? /* @__PURE__ */ jsxs39(FieldRow, { children: [
-              /* @__PURE__ */ jsx64("span", { children: "Protected" }),
-              /* @__PURE__ */ jsx64("span", { children: "Yes (Main site)" })
+              /* @__PURE__ */ jsx66("span", { children: "Protected" }),
+              /* @__PURE__ */ jsx66("span", { children: "Yes (Main site)" })
             ] }) : null
           ] }),
           /* @__PURE__ */ jsxs39(GroupBox, { legend: "Favicon", children: [
             /* @__PURE__ */ jsxs39(FieldRow, { children: [
-              /* @__PURE__ */ jsx64("label", { htmlFor: faviconId, children: "Media id" }),
-              /* @__PURE__ */ jsx64(
+              /* @__PURE__ */ jsx66("label", { htmlFor: faviconId, children: "Media id" }),
+              /* @__PURE__ */ jsx66(
                 TextBox,
                 {
                   id: faviconId,
@@ -35741,7 +36403,7 @@ function SiteSettingsWindow({
               )
             ] }),
             favicon ? /* @__PURE__ */ jsxs39(FieldRow, { children: [
-              /* @__PURE__ */ jsx64("span", { children: "Current" }),
+              /* @__PURE__ */ jsx66("span", { children: "Current" }),
               /* @__PURE__ */ jsxs39("span", { children: [
                 favicon.originalFilename,
                 " (",
@@ -35751,23 +36413,23 @@ function SiteSettingsWindow({
             ] }) : null
           ] }),
           /* @__PURE__ */ jsxs39(GroupBox, { legend: "Hosts", children: [
-            hosts.length === 0 ? /* @__PURE__ */ jsx64("p", { style: { margin: 0 }, children: "No hosts assigned." }) : /* @__PURE__ */ jsx64("ul", { style: { margin: 0, paddingLeft: 18 }, children: hosts.map((host) => /* @__PURE__ */ jsxs39("li", { children: [
+            hosts.length === 0 ? /* @__PURE__ */ jsx66("p", { style: { margin: 0 }, children: "No hosts assigned." }) : /* @__PURE__ */ jsx66("ul", { style: { margin: 0, paddingLeft: 18 }, children: hosts.map((host) => /* @__PURE__ */ jsxs39("li", { children: [
               host.host,
               host.enabled ? "" : " (disabled)",
               host.protected ? " \xB7 protected" : ""
             ] }, host.id)) }),
-            capabilities.manageHosts && onManageHosts ? /* @__PURE__ */ jsx64(FieldRow, { className: "justify-end", children: /* @__PURE__ */ jsx64(Button, { type: "button", onClick: onManageHosts, children: "Manage in Hosts\u2026" }) }) : null
+            capabilities.manageHosts && onManageHosts ? /* @__PURE__ */ jsx66(FieldRow, { className: "justify-end", children: /* @__PURE__ */ jsx66(Button, { type: "button", onClick: onManageHosts, children: "Manage in Hosts\u2026" }) }) : null
           ] }),
           /* @__PURE__ */ jsxs39(GroupBox, { legend: "Assigned users", children: [
-            assignments.length === 0 ? /* @__PURE__ */ jsx64("p", { style: { margin: 0 }, children: "No site assignments." }) : /* @__PURE__ */ jsx64("ul", { style: { margin: 0, paddingLeft: 18 }, children: assignments.map((row) => /* @__PURE__ */ jsxs39("li", { children: [
+            assignments.length === 0 ? /* @__PURE__ */ jsx66("p", { style: { margin: 0 }, children: "No site assignments." }) : /* @__PURE__ */ jsx66("ul", { style: { margin: 0, paddingLeft: 18 }, children: assignments.map((row) => /* @__PURE__ */ jsxs39("li", { children: [
               row.email,
               " \u2014 ",
               row.roleLabel
             ] }, row.id)) }),
-            capabilities.manageUsers && onManageUsers ? /* @__PURE__ */ jsx64(FieldRow, { className: "justify-end", children: /* @__PURE__ */ jsx64(Button, { type: "button", onClick: onManageUsers, children: "Manage in Users\u2026" }) }) : null
+            capabilities.manageUsers && onManageUsers ? /* @__PURE__ */ jsx66(FieldRow, { className: "justify-end", children: /* @__PURE__ */ jsx66(Button, { type: "button", onClick: onManageUsers, children: "Manage in Users\u2026" }) }) : null
           ] }),
           /* @__PURE__ */ jsxs39(FieldRow, { className: "justify-end", children: [
-            /* @__PURE__ */ jsx64(
+            /* @__PURE__ */ jsx66(
               Button,
               {
                 type: "button",
@@ -35777,12 +36439,12 @@ function SiteSettingsWindow({
                 children: "OK"
               }
             ),
-            /* @__PURE__ */ jsx64(Button, { type: "button", onClick: onClose, children: "Cancel" })
+            /* @__PURE__ */ jsx66(Button, { type: "button", onClick: onClose, children: "Cancel" })
           ] })
         ]
       }
     ),
-    alertMessage ? /* @__PURE__ */ jsx64(DesktopModal, { children: /* @__PURE__ */ jsx64(
+    alertMessage ? /* @__PURE__ */ jsx66(DesktopModal, { children: /* @__PURE__ */ jsx66(
       MessageDialog,
       {
         type: "error",
@@ -35799,11 +36461,11 @@ function SiteSettingsWindow({
 
 // src/admin/components/PermissionsWindow/PermissionsWindow.tsx
 import {
-  useCallback as useCallback8,
-  useEffect as useEffect25,
-  useLayoutEffect as useLayoutEffect11,
-  useRef as useRef13,
-  useState as useState24
+  useCallback as useCallback9,
+  useEffect as useEffect26,
+  useLayoutEffect as useLayoutEffect12,
+  useRef as useRef15,
+  useState as useState26
 } from "react";
 
 // src/admin/lib/truncateWithEllipsis.ts
@@ -35816,8 +36478,8 @@ function truncateWithEllipsis(value, maxLength = 30) {
 }
 
 // src/admin/components/PermissionsWindow/PermissionFormDialog.tsx
-import { useEffect as useEffect24, useId as useId9, useState as useState23 } from "react";
-import { jsx as jsx65, jsxs as jsxs40 } from "react/jsx-runtime";
+import { useEffect as useEffect25, useId as useId9, useState as useState25 } from "react";
+import { jsx as jsx67, jsxs as jsxs40 } from "react/jsx-runtime";
 function PermissionFormDialog({
   mode,
   initial,
@@ -35831,11 +36493,11 @@ function PermissionFormDialog({
   const nameId = useId9();
   const labelId = useId9();
   const descriptionId = useId9();
-  const [name, setName] = useState23(initial?.name ?? "");
-  const [label, setLabel] = useState23(initial?.label ?? "");
-  const [description, setDescription] = useState23(initial?.description ?? "");
-  const [localErrors, setLocalErrors] = useState23({});
-  useEffect24(() => {
+  const [name, setName] = useState25(initial?.name ?? "");
+  const [label, setLabel] = useState25(initial?.label ?? "");
+  const [description, setDescription] = useState25(initial?.description ?? "");
+  const [localErrors, setLocalErrors] = useState25({});
+  useEffect25(() => {
     setLocalErrors({});
   }, [fieldErrors]);
   const mergedErrors = {
@@ -35875,16 +36537,16 @@ function PermissionFormDialog({
       description: description.trim()
     });
   };
-  return /* @__PURE__ */ jsx65(
+  return /* @__PURE__ */ jsx67(
     PaneWindowShell,
     {
       className: cn("permission-form-dialog", className),
       width: 420,
       title,
       titleIcon: "permissions",
-      titleBarControls: /* @__PURE__ */ jsx65(TitleBarControls, { children: /* @__PURE__ */ jsx65(TitleBarControl, { action: "Close", onClick: onClose }) }),
+      titleBarControls: /* @__PURE__ */ jsx67(TitleBarControls, { children: /* @__PURE__ */ jsx67(TitleBarControl, { action: "Close", onClick: onClose }) }),
       children: /* @__PURE__ */ jsxs40("form", { className: "permission-form-dialog-form", onSubmit: handleSubmit, noValidate: true, children: [
-        /* @__PURE__ */ jsx65(FieldRow, { children: /* @__PURE__ */ jsx65(
+        /* @__PURE__ */ jsx67(FieldRow, { children: /* @__PURE__ */ jsx67(
           TextBox,
           {
             id: nameId,
@@ -35897,7 +36559,7 @@ function PermissionFormDialog({
             autoFocus: true
           }
         ) }),
-        /* @__PURE__ */ jsx65(FieldRow, { children: /* @__PURE__ */ jsx65(
+        /* @__PURE__ */ jsx67(FieldRow, { children: /* @__PURE__ */ jsx67(
           TextBox,
           {
             id: labelId,
@@ -35909,7 +36571,7 @@ function PermissionFormDialog({
             disabled: saving
           }
         ) }),
-        /* @__PURE__ */ jsx65(FieldRow, { children: /* @__PURE__ */ jsx65(
+        /* @__PURE__ */ jsx67(FieldRow, { children: /* @__PURE__ */ jsx67(
           TextArea,
           {
             id: descriptionId,
@@ -35924,8 +36586,8 @@ function PermissionFormDialog({
           }
         ) }),
         /* @__PURE__ */ jsxs40(FieldRow, { className: "justify-end", children: [
-          /* @__PURE__ */ jsx65(Button, { type: "submit", isDefault: true, accessKey: "o", disabled: saving, children: "OK" }),
-          /* @__PURE__ */ jsx65(Button, { type: "button", accessKey: "c", disabled: saving, onClick: onClose, children: "Cancel" })
+          /* @__PURE__ */ jsx67(Button, { type: "submit", isDefault: true, accessKey: "o", disabled: saving, children: "OK" }),
+          /* @__PURE__ */ jsx67(Button, { type: "button", accessKey: "c", disabled: saving, onClick: onClose, children: "Cancel" })
         ] })
       ] })
     }
@@ -35933,7 +36595,7 @@ function PermissionFormDialog({
 }
 
 // src/admin/components/PermissionsWindow/PermissionsWindow.tsx
-import { Fragment as Fragment18, jsx as jsx66, jsxs as jsxs41 } from "react/jsx-runtime";
+import { Fragment as Fragment19, jsx as jsx68, jsxs as jsxs41 } from "react/jsx-runtime";
 function formatSaveErrors3(formError, fieldErrors) {
   const parts = [
     formError,
@@ -35976,16 +36638,16 @@ function PermissionsWindow({
   width = 560,
   tableMinHeight
 }) {
-  const [selectedId, setSelectedId] = useState24(null);
-  const [form, setForm] = useState24({ open: false });
-  const [showFormErrors, setShowFormErrors] = useState24(false);
-  const [alert, setAlert] = useState24(null);
-  const [confirmDelete, setConfirmDelete] = useState24(null);
-  const wasSavingRef = useRef13(false);
-  const alertSoundKeyRef = useRef13(null);
-  const confirmSoundKeyRef = useRef13(null);
-  const appliedPreferIdRef = useRef13(null);
-  const showErrorAlert = useCallback8(
+  const [selectedId, setSelectedId] = useState26(null);
+  const [form, setForm] = useState26({ open: false });
+  const [showFormErrors, setShowFormErrors] = useState26(false);
+  const [alert, setAlert] = useState26(null);
+  const [confirmDelete, setConfirmDelete] = useState26(null);
+  const wasSavingRef = useRef15(false);
+  const alertSoundKeyRef = useRef15(null);
+  const confirmSoundKeyRef = useRef15(null);
+  const appliedPreferIdRef = useRef15(null);
+  const showErrorAlert = useCallback9(
     (message, title = "Error") => {
       const key = `${title}\0${message}`;
       setAlert({ title, message });
@@ -35996,12 +36658,12 @@ function PermissionsWindow({
     },
     [errorSoundUrl]
   );
-  const closeAlert = useCallback8(() => {
+  const closeAlert = useCallback9(() => {
     setAlert(null);
     alertSoundKeyRef.current = null;
     onAlertClose?.();
   }, [onAlertClose]);
-  const closeDeleteConfirm = useCallback8(() => {
+  const closeDeleteConfirm = useCallback9(() => {
     setConfirmDelete(null);
     confirmSoundKeyRef.current = null;
   }, []);
@@ -36009,7 +36671,7 @@ function PermissionsWindow({
     setForm({ open: false });
     setShowFormErrors(false);
   };
-  useEffect25(() => {
+  useEffect26(() => {
     if (preferSelectedId == null) {
       appliedPreferIdRef.current = null;
       return;
@@ -36022,17 +36684,17 @@ function PermissionsWindow({
       appliedPreferIdRef.current = preferSelectedId;
     }
   }, [preferSelectedId, permissions]);
-  useEffect25(() => {
+  useEffect26(() => {
     if (selectedId != null && !permissions.some((row) => row.id === selectedId)) {
       setSelectedId(null);
     }
   }, [permissions, selectedId]);
-  useEffect25(() => {
+  useEffect26(() => {
     if (confirmDelete != null && !permissions.some((row) => row.id === confirmDelete.permission.id)) {
       closeDeleteConfirm();
     }
   }, [permissions, confirmDelete, closeDeleteConfirm]);
-  useEffect25(() => {
+  useEffect26(() => {
     const hadErrors = Boolean(formError) || Boolean(fieldErrors && Object.keys(fieldErrors).length > 0);
     if (wasSavingRef.current && !saving && form.open && !hadErrors) {
       setForm({ open: false });
@@ -36040,13 +36702,13 @@ function PermissionsWindow({
     }
     wasSavingRef.current = saving;
   }, [saving, form.open, formError, fieldErrors]);
-  useLayoutEffect11(() => {
+  useLayoutEffect12(() => {
     if (!error || loading) {
       return;
     }
     showErrorAlert(error);
   }, [error, loading, showErrorAlert]);
-  useEffect25(() => {
+  useEffect26(() => {
     if (!formError && !(form.open && showFormErrors)) {
       return;
     }
@@ -36108,16 +36770,70 @@ function PermissionsWindow({
     setShowFormErrors(true);
     onSave(payload);
   };
-  const handleDelete = () => {
-    if (!canEdit || !selected || !onDelete || busy) {
+  const requestDeletePermission = (permission) => {
+    if (!canEdit || !onDelete || busy) {
       return;
     }
-    const key = `delete\0${selected.id}`;
-    setConfirmDelete({ permission: selected });
+    const key = `delete\0${permission.id}`;
+    setConfirmDelete({ permission });
     if (confirmSoundKeyRef.current !== key) {
       confirmSoundKeyRef.current = key;
       playAdminSound("chord", errorSoundUrl);
     }
+  };
+  const handleDelete = () => {
+    if (!selected) {
+      return;
+    }
+    requestDeletePermission(selected);
+  };
+  const { openContextMenu, contextMenu } = useAdminContextMenu();
+  const openPermissionRowMenu = (permission, event) => {
+    onClearStatusMessage?.();
+    setSelectedId(permission.id);
+    openContextMenu(
+      event,
+      [
+        {
+          kind: "item",
+          id: "edit",
+          label: "Edit",
+          accessKey: "E",
+          disabled: !canEdit || busy || !canSave,
+          onSelect: () => openEdit(permission)
+        },
+        { kind: "separator", id: "perm-sep" },
+        {
+          kind: "item",
+          id: "delete",
+          label: "Delete",
+          accessKey: "D",
+          icon: menuGlyph("delete"),
+          disabled: !canEdit || busy || !onDelete,
+          onSelect: () => requestDeletePermission(permission)
+        }
+      ],
+      "Permission"
+    );
+  };
+  const openPermissionsEmptyMenu = (event) => {
+    if (event.target.closest("tr")) {
+      return;
+    }
+    openContextMenu(
+      event,
+      [
+        {
+          kind: "item",
+          id: "new",
+          label: "New",
+          accessKey: "N",
+          disabled: !canEdit || busy || !canSave,
+          onSelect: openNew
+        }
+      ],
+      "Permissions"
+    );
   };
   const confirmDeletePermission = () => {
     if (!confirmDelete || !onDelete) {
@@ -36132,7 +36848,7 @@ function PermissionsWindow({
   };
   const statusLeft = loading ? "Loading\u2026" : `${permissions.length} permission${permissions.length === 1 ? "" : "s"}`;
   const statusMid = statusMessage ?? (selected ? selected.label : canEdit ? "Select a permission, or choose New." : "");
-  return /* @__PURE__ */ jsx66(
+  return /* @__PURE__ */ jsx68(
     HeadingPanelWindow,
     {
       className: cn("permissions-window", className),
@@ -36142,20 +36858,20 @@ function PermissionsWindow({
       title: "Permissions",
       titleIcon: "permissions",
       titleBarControls: /* @__PURE__ */ jsxs41(TitleBarControls, { children: [
-        /* @__PURE__ */ jsx66(TitleBarControl, { action: "Minimize", onClick: onMinimize }),
-        resizable ? /* @__PURE__ */ jsx66(
+        /* @__PURE__ */ jsx68(TitleBarControl, { action: "Minimize", onClick: onMinimize }),
+        resizable ? /* @__PURE__ */ jsx68(
           TitleBarControl,
           {
             action: maximized ? "Restore" : "Maximize",
             onClick: onMaximize
           }
         ) : null,
-        /* @__PURE__ */ jsx66(TitleBarControl, { action: "Close", onClick: onClose })
+        /* @__PURE__ */ jsx68(TitleBarControl, { action: "Close", onClick: onClose })
       ] }),
       onMouseDown: onActivate,
-      heading: /* @__PURE__ */ jsx66("p", { style: { margin: 0 }, children: "Permission codes used by roles. Empty at seed \u2014 add rows for testing." }),
+      heading: /* @__PURE__ */ jsx68("p", { style: { margin: 0 }, children: "Permission codes used by roles. Empty at seed \u2014 add rows for testing." }),
       actions: canEdit ? /* @__PURE__ */ jsxs41(FieldRow, { className: "justify-end", children: [
-        /* @__PURE__ */ jsx66(
+        /* @__PURE__ */ jsx68(
           Button,
           {
             type: "button",
@@ -36166,7 +36882,7 @@ function PermissionsWindow({
             children: "New"
           }
         ),
-        /* @__PURE__ */ jsx66(
+        /* @__PURE__ */ jsx68(
           Button,
           {
             type: "button",
@@ -36176,7 +36892,7 @@ function PermissionsWindow({
             children: "Edit"
           }
         ),
-        /* @__PURE__ */ jsx66(
+        /* @__PURE__ */ jsx68(
           Button,
           {
             type: "button",
@@ -36186,36 +36902,38 @@ function PermissionsWindow({
             children: "Delete"
           }
         ),
-        /* @__PURE__ */ jsx66(Button, { type: "button", accessKey: "c", disabled: busy, onClick: handleCancel, children: "Cancel" })
-      ] }) : /* @__PURE__ */ jsx66(FieldRow, { className: "justify-end", children: /* @__PURE__ */ jsx66(Button, { type: "button", accessKey: "c", onClick: handleCancel, children: "Cancel" }) }),
+        /* @__PURE__ */ jsx68(Button, { type: "button", accessKey: "c", disabled: busy, onClick: handleCancel, children: "Cancel" })
+      ] }) : /* @__PURE__ */ jsx68(FieldRow, { className: "justify-end", children: /* @__PURE__ */ jsx68(Button, { type: "button", accessKey: "c", onClick: handleCancel, children: "Cancel" }) }),
       statusBar: /* @__PURE__ */ jsxs41(StatusBar, { children: [
-        /* @__PURE__ */ jsx66(StatusBarField, { children: statusLeft }),
-        /* @__PURE__ */ jsx66(StatusBarField, { className: "description", children: statusMid }),
-        /* @__PURE__ */ jsx66(StatusBarField, {})
+        /* @__PURE__ */ jsx68(StatusBarField, { children: statusLeft }),
+        /* @__PURE__ */ jsx68(StatusBarField, { className: "description", children: statusMid }),
+        /* @__PURE__ */ jsx68(StatusBarField, {})
       ] }),
-      children: /* @__PURE__ */ jsxs41(Fragment18, { children: [
-        /* @__PURE__ */ jsx66(
+      children: /* @__PURE__ */ jsxs41(Fragment19, { children: [
+        /* @__PURE__ */ jsx68(
           SunkenPanel,
           {
             scrollable: true,
             tone: "white",
             style: tableMinHeight != null ? { minHeight: tableMinHeight } : void 0,
-            children: loading && permissions.length === 0 ? /* @__PURE__ */ jsx66("p", { style: { margin: 8 }, children: "Loading permissions\u2026" }) : permissions.length === 0 ? /* @__PURE__ */ jsx66("p", { style: { margin: 8 }, children: "No permissions yet." }) : /* @__PURE__ */ jsxs41(Table, { "aria-label": "Permissions", children: [
-              /* @__PURE__ */ jsx66("thead", { children: /* @__PURE__ */ jsxs41("tr", { children: [
-                /* @__PURE__ */ jsx66("th", { children: "Name" }),
-                /* @__PURE__ */ jsx66("th", { children: "Label" }),
-                /* @__PURE__ */ jsx66("th", { children: "Description" })
+            onContextMenu: openPermissionsEmptyMenu,
+            children: loading && permissions.length === 0 ? /* @__PURE__ */ jsx68("p", { style: { margin: 8 }, children: "Loading permissions\u2026" }) : permissions.length === 0 ? /* @__PURE__ */ jsx68("p", { style: { margin: 8 }, children: "No permissions yet." }) : /* @__PURE__ */ jsxs41(Table, { "aria-label": "Permissions", children: [
+              /* @__PURE__ */ jsx68("thead", { children: /* @__PURE__ */ jsxs41("tr", { children: [
+                /* @__PURE__ */ jsx68("th", { children: "Name" }),
+                /* @__PURE__ */ jsx68("th", { children: "Label" }),
+                /* @__PURE__ */ jsx68("th", { children: "Description" })
               ] }) }),
-              /* @__PURE__ */ jsx66("tbody", { children: permissions.map((permission) => /* @__PURE__ */ jsxs41(
+              /* @__PURE__ */ jsx68("tbody", { children: permissions.map((permission) => /* @__PURE__ */ jsxs41(
                 TableRow,
                 {
                   highlighted: selectedId === permission.id,
                   onClick: () => selectPermission(permission.id),
                   onDoubleClick: () => openEdit(permission),
+                  onContextMenu: (event) => openPermissionRowMenu(permission, event),
                   children: [
-                    /* @__PURE__ */ jsx66("td", { children: permission.name }),
-                    /* @__PURE__ */ jsx66("td", { children: permission.label }),
-                    /* @__PURE__ */ jsx66("td", { children: permission.description ? truncateWithEllipsis(permission.description) : "\u2014" })
+                    /* @__PURE__ */ jsx68("td", { children: permission.name }),
+                    /* @__PURE__ */ jsx68("td", { children: permission.label }),
+                    /* @__PURE__ */ jsx68("td", { children: permission.description ? truncateWithEllipsis(permission.description) : "\u2014" })
                   ]
                 },
                 permission.id
@@ -36223,7 +36941,7 @@ function PermissionsWindow({
             ] })
           }
         ),
-        form.open ? /* @__PURE__ */ jsx66(DesktopModal, { dingSoundUrl, children: /* @__PURE__ */ jsx66(
+        form.open ? /* @__PURE__ */ jsx68(DesktopModal, { dingSoundUrl, children: /* @__PURE__ */ jsx68(
           PermissionFormDialog,
           {
             mode: form.mode,
@@ -36242,7 +36960,7 @@ function PermissionsWindow({
           },
           `${form.mode}-${form.permissionId ?? "new"}`
         ) }) : null,
-        confirmDelete ? /* @__PURE__ */ jsx66(DesktopModal, { layer: "alert", dingSoundUrl, children: /* @__PURE__ */ jsx66(
+        confirmDelete ? /* @__PURE__ */ jsx68(DesktopModal, { layer: "alert", dingSoundUrl, children: /* @__PURE__ */ jsx68(
           MessageDialog,
           {
             type: "question",
@@ -36252,7 +36970,7 @@ function PermissionsWindow({
             onConfirm: confirmDeletePermission
           }
         ) }) : null,
-        alert ? /* @__PURE__ */ jsx66(DesktopModal, { layer: "alert", dingSoundUrl, children: /* @__PURE__ */ jsx66(
+        alert ? /* @__PURE__ */ jsx68(DesktopModal, { layer: "alert", dingSoundUrl, children: /* @__PURE__ */ jsx68(
           MessageDialog,
           {
             type: "error",
@@ -36260,7 +36978,8 @@ function PermissionsWindow({
             message: alert.message,
             onClose: closeAlert
           }
-        ) }) : null
+        ) }) : null,
+        contextMenu
       ] })
     }
   );
@@ -36268,15 +36987,15 @@ function PermissionsWindow({
 
 // src/admin/components/RolesWindow/RolesWindow.tsx
 import {
-  useCallback as useCallback9,
-  useEffect as useEffect27,
-  useRef as useRef14,
-  useState as useState26
+  useCallback as useCallback10,
+  useEffect as useEffect28,
+  useRef as useRef16,
+  useState as useState28
 } from "react";
 
 // src/admin/components/RolesWindow/RoleFormDialog.tsx
-import { useEffect as useEffect26, useId as useId10, useMemo as useMemo11, useState as useState25 } from "react";
-import { Fragment as Fragment19, jsx as jsx67, jsxs as jsxs42 } from "react/jsx-runtime";
+import { useEffect as useEffect27, useId as useId10, useMemo as useMemo11, useState as useState27 } from "react";
+import { Fragment as Fragment20, jsx as jsx69, jsxs as jsxs42 } from "react/jsx-runtime";
 var NAME_PATTERN = /^ROLE_[A-Z0-9]+(?:_[A-Z0-9]+)*$/;
 function RoleFormDialog({
   mode,
@@ -36294,27 +37013,27 @@ function RoleFormDialog({
   const labelId = useId10();
   const descriptionId = useId10();
   const assignSelectId = useId10();
-  const [tab, setTab] = useState25("general");
-  const [name, setName] = useState25(initial?.name ?? "");
-  const [label, setLabel] = useState25(initial?.label ?? "");
-  const [description, setDescription] = useState25(initial?.description ?? "");
-  const [permissionIds, setPermissionIds] = useState25(
+  const [tab, setTab] = useState27("general");
+  const [name, setName] = useState27(initial?.name ?? "");
+  const [label, setLabel] = useState27(initial?.label ?? "");
+  const [description, setDescription] = useState27(initial?.description ?? "");
+  const [permissionIds, setPermissionIds] = useState27(
     initial?.permissionIds ?? []
   );
-  const [selectedPermissionId, setSelectedPermissionId] = useState25(
+  const [selectedPermissionId, setSelectedPermissionId] = useState27(
     null
   );
-  const [assignPermissionId, setAssignPermissionId] = useState25(null);
-  const [localErrors, setLocalErrors] = useState25({});
-  useEffect26(() => {
+  const [assignPermissionId, setAssignPermissionId] = useState27(null);
+  const [localErrors, setLocalErrors] = useState27({});
+  useEffect27(() => {
     setLocalErrors({});
   }, [fieldErrors]);
-  useEffect26(() => {
+  useEffect27(() => {
     if (selectedPermissionId != null && !permissionIds.includes(selectedPermissionId)) {
       setSelectedPermissionId(null);
     }
   }, [permissionIds, selectedPermissionId]);
-  useEffect26(() => {
+  useEffect27(() => {
     if (assignPermissionId != null && permissionIds.includes(assignPermissionId)) {
       setAssignPermissionId(null);
     }
@@ -36388,17 +37107,17 @@ function RoleFormDialog({
     setPermissionIds((prev) => prev.filter((row) => row !== id));
     setSelectedPermissionId(null);
   };
-  return /* @__PURE__ */ jsx67(
+  return /* @__PURE__ */ jsx69(
     PaneWindowShell,
     {
       className: cn("role-form-dialog", className),
       width: 480,
       title,
       titleIcon: "roles",
-      titleBarControls: /* @__PURE__ */ jsx67(TitleBarControls, { children: /* @__PURE__ */ jsx67(TitleBarControl, { action: "Close", onClick: onClose }) }),
+      titleBarControls: /* @__PURE__ */ jsx69(TitleBarControls, { children: /* @__PURE__ */ jsx69(TitleBarControl, { action: "Close", onClick: onClose }) }),
       children: /* @__PURE__ */ jsxs42("form", { className: "role-form-dialog-form", onSubmit: handleSubmit, noValidate: true, children: [
         /* @__PURE__ */ jsxs42(TabList, { children: [
-          /* @__PURE__ */ jsx67(
+          /* @__PURE__ */ jsx69(
             Tab,
             {
               selected: tab === "general",
@@ -36410,7 +37129,7 @@ function RoleFormDialog({
               children: "General"
             }
           ),
-          /* @__PURE__ */ jsx67(
+          /* @__PURE__ */ jsx69(
             Tab,
             {
               selected: tab === "permissions",
@@ -36423,8 +37142,8 @@ function RoleFormDialog({
             }
           )
         ] }),
-        /* @__PURE__ */ jsx67(TabPanel, { children: /* @__PURE__ */ jsx67(WindowBody, { children: tab === "general" ? /* @__PURE__ */ jsxs42(Fragment19, { children: [
-          /* @__PURE__ */ jsx67(FieldRow, { children: /* @__PURE__ */ jsx67(
+        /* @__PURE__ */ jsx69(TabPanel, { children: /* @__PURE__ */ jsx69(WindowBody, { children: tab === "general" ? /* @__PURE__ */ jsxs42(Fragment20, { children: [
+          /* @__PURE__ */ jsx69(FieldRow, { children: /* @__PURE__ */ jsx69(
             TextBox,
             {
               id: nameId,
@@ -36437,7 +37156,7 @@ function RoleFormDialog({
               autoFocus: true
             }
           ) }),
-          /* @__PURE__ */ jsx67(FieldRow, { children: /* @__PURE__ */ jsx67(
+          /* @__PURE__ */ jsx69(FieldRow, { children: /* @__PURE__ */ jsx69(
             TextBox,
             {
               id: labelId,
@@ -36449,7 +37168,7 @@ function RoleFormDialog({
               disabled: busy
             }
           ) }),
-          /* @__PURE__ */ jsx67(FieldRow, { children: /* @__PURE__ */ jsx67(
+          /* @__PURE__ */ jsx69(FieldRow, { children: /* @__PURE__ */ jsx69(
             TextArea,
             {
               id: descriptionId,
@@ -36463,20 +37182,20 @@ function RoleFormDialog({
               disabled: busy
             }
           ) })
-        ] }) : /* @__PURE__ */ jsxs42(Fragment19, { children: [
-          /* @__PURE__ */ jsx67("p", { style: { marginTop: 0, marginBottom: 8 }, children: "Assigned permissions below. Assign from the catalog; Remove detaches without deleting the permission." }),
-          /* @__PURE__ */ jsx67(
+        ] }) : /* @__PURE__ */ jsxs42(Fragment20, { children: [
+          /* @__PURE__ */ jsx69("p", { style: { marginTop: 0, marginBottom: 8 }, children: "Assigned permissions below. Assign from the catalog; Remove detaches without deleting the permission." }),
+          /* @__PURE__ */ jsx69(
             SunkenPanel,
             {
               scrollable: true,
               tone: "white",
               className: "role-form-permission-list",
-              children: assignedPermissions.length === 0 ? /* @__PURE__ */ jsx67("p", { style: { margin: 8 }, children: "No permissions assigned." }) : /* @__PURE__ */ jsxs42(Table, { "aria-label": "Assigned permissions", children: [
-                /* @__PURE__ */ jsx67("thead", { children: /* @__PURE__ */ jsxs42("tr", { children: [
-                  /* @__PURE__ */ jsx67("th", { children: "Name" }),
-                  /* @__PURE__ */ jsx67("th", { children: "Label" })
+              children: assignedPermissions.length === 0 ? /* @__PURE__ */ jsx69("p", { style: { margin: 8 }, children: "No permissions assigned." }) : /* @__PURE__ */ jsxs42(Table, { "aria-label": "Assigned permissions", children: [
+                /* @__PURE__ */ jsx69("thead", { children: /* @__PURE__ */ jsxs42("tr", { children: [
+                  /* @__PURE__ */ jsx69("th", { children: "Name" }),
+                  /* @__PURE__ */ jsx69("th", { children: "Label" })
                 ] }) }),
-                /* @__PURE__ */ jsx67("tbody", { children: assignedPermissions.map((row) => /* @__PURE__ */ jsxs42(
+                /* @__PURE__ */ jsx69("tbody", { children: assignedPermissions.map((row) => /* @__PURE__ */ jsxs42(
                   TableRow,
                   {
                     highlighted: selectedPermissionId === row.id,
@@ -36484,8 +37203,8 @@ function RoleFormDialog({
                       (current) => current === row.id ? null : row.id
                     ),
                     children: [
-                      /* @__PURE__ */ jsx67("td", { children: row.name }),
-                      /* @__PURE__ */ jsx67("td", { children: row.label })
+                      /* @__PURE__ */ jsx69("td", { children: row.name }),
+                      /* @__PURE__ */ jsx69("td", { children: row.label })
                     ]
                   },
                   row.id
@@ -36508,7 +37227,7 @@ function RoleFormDialog({
                   setAssignPermissionId(value === "" ? null : Number(value));
                 },
                 children: [
-                  /* @__PURE__ */ jsx67("option", { value: "", children: assignablePermissions.length === 0 ? "None available" : "Select a permission\u2026" }),
+                  /* @__PURE__ */ jsx69("option", { value: "", children: assignablePermissions.length === 0 ? "None available" : "Select a permission\u2026" }),
                   assignablePermissions.map((permission) => /* @__PURE__ */ jsxs42("option", { value: permission.id, children: [
                     permission.label,
                     " (",
@@ -36518,7 +37237,7 @@ function RoleFormDialog({
                 ]
               }
             ),
-            /* @__PURE__ */ jsx67(
+            /* @__PURE__ */ jsx69(
               Button,
               {
                 type: "button",
@@ -36531,7 +37250,7 @@ function RoleFormDialog({
             )
           ] }),
           /* @__PURE__ */ jsxs42(FieldRow, { className: "justify-end", style: { marginTop: 8 }, children: [
-            /* @__PURE__ */ jsx67(
+            /* @__PURE__ */ jsx69(
               Button,
               {
                 type: "button",
@@ -36542,7 +37261,7 @@ function RoleFormDialog({
                 children: "Add\u2026"
               }
             ),
-            /* @__PURE__ */ jsx67(
+            /* @__PURE__ */ jsx69(
               Button,
               {
                 type: "button",
@@ -36556,8 +37275,8 @@ function RoleFormDialog({
           ] })
         ] }) }) }),
         /* @__PURE__ */ jsxs42(FieldRow, { className: "justify-end site-form-dialog-actions", children: [
-          /* @__PURE__ */ jsx67(Button, { type: "submit", isDefault: true, accessKey: "o", loading: saving, children: "OK" }),
-          /* @__PURE__ */ jsx67(Button, { type: "button", accessKey: "c", disabled: busy, onClick: onClose, children: "Cancel" })
+          /* @__PURE__ */ jsx69(Button, { type: "submit", isDefault: true, accessKey: "o", loading: saving, children: "OK" }),
+          /* @__PURE__ */ jsx69(Button, { type: "button", accessKey: "c", disabled: busy, onClick: onClose, children: "Cancel" })
         ] })
       ] })
     }
@@ -36565,7 +37284,7 @@ function RoleFormDialog({
 }
 
 // src/admin/components/RolesWindow/RolesWindow.tsx
-import { Fragment as Fragment20, jsx as jsx68, jsxs as jsxs43 } from "react/jsx-runtime";
+import { Fragment as Fragment21, jsx as jsx70, jsxs as jsxs43 } from "react/jsx-runtime";
 function formatSaveErrors4(formError, fieldErrors) {
   const parts = [
     formError,
@@ -36610,16 +37329,16 @@ function RolesWindow({
   width = 640,
   tableMinHeight
 }) {
-  const [selectedId, setSelectedId] = useState26(null);
-  const [form, setForm] = useState26({ open: false });
-  const [showFormErrors, setShowFormErrors] = useState26(false);
-  const [alert, setAlert] = useState26(null);
-  const [confirmDelete, setConfirmDelete] = useState26(null);
-  const wasSavingRef = useRef14(false);
-  const alertSoundKeyRef = useRef14(null);
-  const confirmSoundKeyRef = useRef14(null);
-  const appliedPreferIdRef = useRef14(null);
-  const showErrorAlert = useCallback9(
+  const [selectedId, setSelectedId] = useState28(null);
+  const [form, setForm] = useState28({ open: false });
+  const [showFormErrors, setShowFormErrors] = useState28(false);
+  const [alert, setAlert] = useState28(null);
+  const [confirmDelete, setConfirmDelete] = useState28(null);
+  const wasSavingRef = useRef16(false);
+  const alertSoundKeyRef = useRef16(null);
+  const confirmSoundKeyRef = useRef16(null);
+  const appliedPreferIdRef = useRef16(null);
+  const showErrorAlert = useCallback10(
     (message, title = "Error") => {
       const key = `${title}\0${message}`;
       setAlert({ title, message });
@@ -36630,12 +37349,12 @@ function RolesWindow({
     },
     [errorSoundUrl]
   );
-  const closeAlert = useCallback9(() => {
+  const closeAlert = useCallback10(() => {
     setAlert(null);
     alertSoundKeyRef.current = null;
     onAlertClose?.();
   }, [onAlertClose]);
-  const closeDeleteConfirm = useCallback9(() => {
+  const closeDeleteConfirm = useCallback10(() => {
     setConfirmDelete(null);
     confirmSoundKeyRef.current = null;
   }, []);
@@ -36643,7 +37362,7 @@ function RolesWindow({
     setForm({ open: false });
     setShowFormErrors(false);
   };
-  useEffect27(() => {
+  useEffect28(() => {
     if (preferSelectedId == null) {
       appliedPreferIdRef.current = null;
       return;
@@ -36656,19 +37375,19 @@ function RolesWindow({
       appliedPreferIdRef.current = preferSelectedId;
     }
   }, [preferSelectedId, roles]);
-  useEffect27(() => {
+  useEffect28(() => {
     if (error) {
       showErrorAlert(error);
     }
   }, [error, showErrorAlert]);
-  useEffect27(() => {
+  useEffect28(() => {
     const message = formatSaveErrors4(formError, fieldErrors);
     if (message) {
       setShowFormErrors(true);
       showErrorAlert(message);
     }
   }, [formError, fieldErrors, showErrorAlert]);
-  useEffect27(() => {
+  useEffect28(() => {
     if (wasSavingRef.current && !saving && form.open && !formError) {
       const hasFieldError = Boolean(fieldErrors?.name) || Boolean(fieldErrors?.label) || Boolean(fieldErrors?.description);
       if (!hasFieldError) {
@@ -36715,15 +37434,69 @@ function RolesWindow({
       permissionIds: [...role.permissionIds]
     });
   };
-  const handleDelete = () => {
-    if (!canEdit || !onDelete || !selected || selected.protected) {
+  const requestDeleteRole = (role) => {
+    if (!canEdit || !onDelete || role.protected) {
       return;
     }
-    setConfirmDelete({ role: selected });
-    if (confirmSoundKeyRef.current !== String(selected.id)) {
-      confirmSoundKeyRef.current = String(selected.id);
+    setConfirmDelete({ role });
+    if (confirmSoundKeyRef.current !== String(role.id)) {
+      confirmSoundKeyRef.current = String(role.id);
       playAdminSound("chord", errorSoundUrl);
     }
+  };
+  const handleDelete = () => {
+    if (!selected) {
+      return;
+    }
+    requestDeleteRole(selected);
+  };
+  const { openContextMenu, contextMenu } = useAdminContextMenu();
+  const openRoleRowMenu = (role, event) => {
+    onClearStatusMessage?.();
+    setSelectedId(role.id);
+    openContextMenu(
+      event,
+      [
+        {
+          kind: "item",
+          id: "edit",
+          label: "Edit",
+          accessKey: "E",
+          disabled: !canEdit || busy || !canSave || role.protected,
+          onSelect: () => openEdit(role)
+        },
+        { kind: "separator", id: "role-sep" },
+        {
+          kind: "item",
+          id: "delete",
+          label: "Delete",
+          accessKey: "D",
+          icon: menuGlyph("delete"),
+          disabled: !canEdit || busy || !onDelete || role.protected,
+          onSelect: () => requestDeleteRole(role)
+        }
+      ],
+      "Role"
+    );
+  };
+  const openRolesEmptyMenu = (event) => {
+    if (event.target.closest("tr")) {
+      return;
+    }
+    openContextMenu(
+      event,
+      [
+        {
+          kind: "item",
+          id: "new",
+          label: "New",
+          accessKey: "N",
+          disabled: !canEdit || busy || !canSave,
+          onSelect: openNew
+        }
+      ],
+      "Roles"
+    );
   };
   const confirmDeleteRole = () => {
     if (!confirmDelete || !onDelete) {
@@ -36741,7 +37514,7 @@ function RolesWindow({
   };
   const statusLeft = loading ? "Loading\u2026" : `${roles.length} role${roles.length === 1 ? "" : "s"}`;
   const statusMid = statusMessage ?? (selected ? selected.label : canEdit ? "Select a role, or choose New." : "");
-  return /* @__PURE__ */ jsx68(
+  return /* @__PURE__ */ jsx70(
     HeadingPanelWindow,
     {
       className: cn("roles-window", className),
@@ -36751,20 +37524,20 @@ function RolesWindow({
       title: "Roles",
       titleIcon: "roles",
       titleBarControls: /* @__PURE__ */ jsxs43(TitleBarControls, { children: [
-        /* @__PURE__ */ jsx68(TitleBarControl, { action: "Minimize", onClick: onMinimize }),
-        resizable ? /* @__PURE__ */ jsx68(
+        /* @__PURE__ */ jsx70(TitleBarControl, { action: "Minimize", onClick: onMinimize }),
+        resizable ? /* @__PURE__ */ jsx70(
           TitleBarControl,
           {
             action: maximized ? "Restore" : "Maximize",
             onClick: onMaximize
           }
         ) : null,
-        /* @__PURE__ */ jsx68(TitleBarControl, { action: "Close", onClick: onClose })
+        /* @__PURE__ */ jsx70(TitleBarControl, { action: "Close", onClick: onClose })
       ] }),
       onMouseDown: onActivate,
-      heading: /* @__PURE__ */ jsx68("p", { style: { margin: 0 }, children: "System roles are locked. Custom roles may attach permissions." }),
+      heading: /* @__PURE__ */ jsx70("p", { style: { margin: 0 }, children: "System roles are locked. Custom roles may attach permissions." }),
       actions: canEdit ? /* @__PURE__ */ jsxs43(FieldRow, { className: "justify-end", children: [
-        /* @__PURE__ */ jsx68(
+        /* @__PURE__ */ jsx70(
           Button,
           {
             type: "button",
@@ -36775,7 +37548,7 @@ function RolesWindow({
             children: "New"
           }
         ),
-        /* @__PURE__ */ jsx68(
+        /* @__PURE__ */ jsx70(
           Button,
           {
             type: "button",
@@ -36785,7 +37558,7 @@ function RolesWindow({
             children: "Edit"
           }
         ),
-        /* @__PURE__ */ jsx68(
+        /* @__PURE__ */ jsx70(
           Button,
           {
             type: "button",
@@ -36795,40 +37568,42 @@ function RolesWindow({
             children: "Delete"
           }
         ),
-        /* @__PURE__ */ jsx68(Button, { type: "button", accessKey: "c", disabled: busy, onClick: handleCancel, children: "Cancel" })
-      ] }) : /* @__PURE__ */ jsx68(FieldRow, { className: "justify-end", children: /* @__PURE__ */ jsx68(Button, { type: "button", accessKey: "c", onClick: handleCancel, children: "Cancel" }) }),
+        /* @__PURE__ */ jsx70(Button, { type: "button", accessKey: "c", disabled: busy, onClick: handleCancel, children: "Cancel" })
+      ] }) : /* @__PURE__ */ jsx70(FieldRow, { className: "justify-end", children: /* @__PURE__ */ jsx70(Button, { type: "button", accessKey: "c", onClick: handleCancel, children: "Cancel" }) }),
       statusBar: /* @__PURE__ */ jsxs43(StatusBar, { children: [
-        /* @__PURE__ */ jsx68(StatusBarField, { children: statusLeft }),
-        /* @__PURE__ */ jsx68(StatusBarField, { className: "description", children: statusMid }),
-        /* @__PURE__ */ jsx68(StatusBarField, {})
+        /* @__PURE__ */ jsx70(StatusBarField, { children: statusLeft }),
+        /* @__PURE__ */ jsx70(StatusBarField, { className: "description", children: statusMid }),
+        /* @__PURE__ */ jsx70(StatusBarField, {})
       ] }),
-      children: /* @__PURE__ */ jsxs43(Fragment20, { children: [
-        /* @__PURE__ */ jsx68(
+      children: /* @__PURE__ */ jsxs43(Fragment21, { children: [
+        /* @__PURE__ */ jsx70(
           SunkenPanel,
           {
             scrollable: true,
             tone: "white",
             style: tableMinHeight != null ? { minHeight: tableMinHeight } : void 0,
-            children: loading && roles.length === 0 ? /* @__PURE__ */ jsx68("p", { style: { margin: 8 }, children: "Loading roles\u2026" }) : roles.length === 0 ? /* @__PURE__ */ jsx68("p", { style: { margin: 8 }, children: "No roles yet." }) : /* @__PURE__ */ jsxs43(Table, { "aria-label": "Roles", children: [
-              /* @__PURE__ */ jsx68("thead", { children: /* @__PURE__ */ jsxs43("tr", { children: [
-                /* @__PURE__ */ jsx68("th", { children: "Name" }),
-                /* @__PURE__ */ jsx68("th", { children: "Label" }),
-                /* @__PURE__ */ jsx68("th", { children: "Description" }),
-                /* @__PURE__ */ jsx68("th", { children: "Permissions" }),
-                /* @__PURE__ */ jsx68("th", { children: "Protected" })
+            onContextMenu: openRolesEmptyMenu,
+            children: loading && roles.length === 0 ? /* @__PURE__ */ jsx70("p", { style: { margin: 8 }, children: "Loading roles\u2026" }) : roles.length === 0 ? /* @__PURE__ */ jsx70("p", { style: { margin: 8 }, children: "No roles yet." }) : /* @__PURE__ */ jsxs43(Table, { "aria-label": "Roles", children: [
+              /* @__PURE__ */ jsx70("thead", { children: /* @__PURE__ */ jsxs43("tr", { children: [
+                /* @__PURE__ */ jsx70("th", { children: "Name" }),
+                /* @__PURE__ */ jsx70("th", { children: "Label" }),
+                /* @__PURE__ */ jsx70("th", { children: "Description" }),
+                /* @__PURE__ */ jsx70("th", { children: "Permissions" }),
+                /* @__PURE__ */ jsx70("th", { children: "Protected" })
               ] }) }),
-              /* @__PURE__ */ jsx68("tbody", { children: roles.map((role) => /* @__PURE__ */ jsxs43(
+              /* @__PURE__ */ jsx70("tbody", { children: roles.map((role) => /* @__PURE__ */ jsxs43(
                 TableRow,
                 {
                   highlighted: selectedId === role.id,
                   onClick: () => selectRole(role.id),
                   onDoubleClick: () => openEdit(role),
+                  onContextMenu: (event) => openRoleRowMenu(role, event),
                   children: [
-                    /* @__PURE__ */ jsx68("td", { children: role.name }),
-                    /* @__PURE__ */ jsx68("td", { children: role.label }),
-                    /* @__PURE__ */ jsx68("td", { children: role.description ? truncateWithEllipsis(role.description) : "\u2014" }),
-                    /* @__PURE__ */ jsx68("td", { children: role.permissionCount }),
-                    /* @__PURE__ */ jsx68("td", { children: role.protected ? "Yes" : "No" })
+                    /* @__PURE__ */ jsx70("td", { children: role.name }),
+                    /* @__PURE__ */ jsx70("td", { children: role.label }),
+                    /* @__PURE__ */ jsx70("td", { children: role.description ? truncateWithEllipsis(role.description) : "\u2014" }),
+                    /* @__PURE__ */ jsx70("td", { children: role.permissionCount }),
+                    /* @__PURE__ */ jsx70("td", { children: role.protected ? "Yes" : "No" })
                   ]
                 },
                 role.id
@@ -36836,7 +37611,7 @@ function RolesWindow({
             ] })
           }
         ),
-        form.open ? /* @__PURE__ */ jsx68(DesktopModal, { dingSoundUrl, children: /* @__PURE__ */ jsx68(
+        form.open ? /* @__PURE__ */ jsx70(DesktopModal, { dingSoundUrl, children: /* @__PURE__ */ jsx70(
           RoleFormDialog,
           {
             mode: form.mode,
@@ -36858,7 +37633,7 @@ function RolesWindow({
           },
           `${form.mode}-${form.roleId ?? "new"}`
         ) }) : null,
-        confirmDelete ? /* @__PURE__ */ jsx68(DesktopModal, { dingSoundUrl, children: /* @__PURE__ */ jsx68(
+        confirmDelete ? /* @__PURE__ */ jsx70(DesktopModal, { dingSoundUrl, children: /* @__PURE__ */ jsx70(
           MessageDialog,
           {
             type: "question",
@@ -36868,7 +37643,7 @@ function RolesWindow({
             onConfirm: confirmDeleteRole
           }
         ) }) : null,
-        alert ? /* @__PURE__ */ jsx68(DesktopModal, { layer: "alert", dingSoundUrl, children: /* @__PURE__ */ jsx68(
+        alert ? /* @__PURE__ */ jsx70(DesktopModal, { layer: "alert", dingSoundUrl, children: /* @__PURE__ */ jsx70(
           MessageDialog,
           {
             type: "error",
@@ -36876,7 +37651,8 @@ function RolesWindow({
             message: alert.message,
             onClose: closeAlert
           }
-        ) }) : null
+        ) }) : null,
+        contextMenu
       ] })
     }
   );
@@ -36884,15 +37660,15 @@ function RolesWindow({
 
 // src/admin/components/UsersWindow/UsersWindow.tsx
 import {
-  useCallback as useCallback10,
-  useEffect as useEffect30,
-  useRef as useRef15,
-  useState as useState29
+  useCallback as useCallback11,
+  useEffect as useEffect31,
+  useRef as useRef17,
+  useState as useState31
 } from "react";
 
 // src/admin/components/UsersWindow/UserFormDialog.tsx
-import { useEffect as useEffect28, useId as useId11, useMemo as useMemo12, useState as useState27 } from "react";
-import { Fragment as Fragment21, jsx as jsx69, jsxs as jsxs44 } from "react/jsx-runtime";
+import { useEffect as useEffect29, useId as useId11, useMemo as useMemo12, useState as useState29 } from "react";
+import { Fragment as Fragment22, jsx as jsx71, jsxs as jsxs44 } from "react/jsx-runtime";
 var EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 function UserFormDialog({
   mode,
@@ -36921,25 +37697,25 @@ function UserFormDialog({
   const assignRoleSelectId = useId11();
   const assignSiteSelectId = useId11();
   const assignSiteRoleSelectId = useId11();
-  const [tab, setTab] = useState27("general");
-  const [displayName, setDisplayName] = useState27(initial?.displayName ?? "");
-  const [email, setEmail] = useState27(initial?.email ?? "");
-  const [password, setPassword] = useState27(initial?.password ?? "");
-  const [telephone, setTelephone] = useState27(initial?.telephone ?? "");
-  const [address, setAddress] = useState27(initial?.address ?? "");
-  const [zip, setZip] = useState27(initial?.zip ?? "");
-  const [city, setCity] = useState27(initial?.city ?? "");
-  const [country, setCountry] = useState27(initial?.country ?? "");
-  const [roleIds, setRoleIds] = useState27(initial?.roleIds ?? []);
-  const [siteAssignments, setSiteAssignments] = useState27(
+  const [tab, setTab] = useState29("general");
+  const [displayName, setDisplayName] = useState29(initial?.displayName ?? "");
+  const [email, setEmail] = useState29(initial?.email ?? "");
+  const [password, setPassword] = useState29(initial?.password ?? "");
+  const [telephone, setTelephone] = useState29(initial?.telephone ?? "");
+  const [address, setAddress] = useState29(initial?.address ?? "");
+  const [zip, setZip] = useState29(initial?.zip ?? "");
+  const [city, setCity] = useState29(initial?.city ?? "");
+  const [country, setCountry] = useState29(initial?.country ?? "");
+  const [roleIds, setRoleIds] = useState29(initial?.roleIds ?? []);
+  const [siteAssignments, setSiteAssignments] = useState29(
     initial?.siteAssignments ?? []
   );
-  const [selectedRoleId, setSelectedRoleId] = useState27(null);
-  const [assignRoleId, setAssignRoleId] = useState27(null);
-  const [selectedSiteId, setSelectedSiteId] = useState27(null);
-  const [assignSiteId, setAssignSiteId] = useState27(null);
-  const [assignSiteRoleId, setAssignSiteRoleId] = useState27(null);
-  const [localErrors, setLocalErrors] = useState27({});
+  const [selectedRoleId, setSelectedRoleId] = useState29(null);
+  const [assignRoleId, setAssignRoleId] = useState29(null);
+  const [selectedSiteId, setSelectedSiteId] = useState29(null);
+  const [assignSiteId, setAssignSiteId] = useState29(null);
+  const [assignSiteRoleId, setAssignSiteRoleId] = useState29(null);
+  const [localErrors, setLocalErrors] = useState29({});
   const globalRoleOptions = useMemo12(
     () => roles.filter((row) => row.name !== "ROLE_SITE_ADMIN"),
     [roles]
@@ -36948,25 +37724,25 @@ function UserFormDialog({
     () => roles.filter((row) => row.name !== "ROLE_ADMIN"),
     [roles]
   );
-  useEffect28(() => {
+  useEffect29(() => {
     setLocalErrors({});
   }, [fieldErrors]);
-  useEffect28(() => {
+  useEffect29(() => {
     if (selectedRoleId != null && !roleIds.includes(selectedRoleId)) {
       setSelectedRoleId(null);
     }
   }, [roleIds, selectedRoleId]);
-  useEffect28(() => {
+  useEffect29(() => {
     if (assignRoleId != null && roleIds.includes(assignRoleId)) {
       setAssignRoleId(null);
     }
   }, [roleIds, assignRoleId]);
-  useEffect28(() => {
+  useEffect29(() => {
     if (selectedSiteId != null && !siteAssignments.some((row) => row.siteId === selectedSiteId)) {
       setSelectedSiteId(null);
     }
   }, [siteAssignments, selectedSiteId]);
-  useEffect28(() => {
+  useEffect29(() => {
     if (assignSiteId != null && siteAssignments.some((row) => row.siteId === assignSiteId)) {
       setAssignSiteId(null);
     }
@@ -37125,17 +37901,17 @@ function UserFormDialog({
     setSiteAssignments((prev) => prev.filter((row) => row.siteId !== siteId));
     setSelectedSiteId(null);
   };
-  return /* @__PURE__ */ jsx69(
+  return /* @__PURE__ */ jsx71(
     PaneWindowShell,
     {
       className: cn("user-form-dialog", className),
       width: 520,
       title,
       titleIcon: "users",
-      titleBarControls: /* @__PURE__ */ jsx69(TitleBarControls, { children: /* @__PURE__ */ jsx69(TitleBarControl, { action: "Close", onClick: onClose }) }),
+      titleBarControls: /* @__PURE__ */ jsx71(TitleBarControls, { children: /* @__PURE__ */ jsx71(TitleBarControl, { action: "Close", onClick: onClose }) }),
       children: /* @__PURE__ */ jsxs44("form", { className: "user-form-dialog-form", onSubmit: handleSubmit, noValidate: true, children: [
         /* @__PURE__ */ jsxs44(TabList, { children: [
-          /* @__PURE__ */ jsx69(
+          /* @__PURE__ */ jsx71(
             Tab,
             {
               selected: tab === "general",
@@ -37147,7 +37923,7 @@ function UserFormDialog({
               children: "General"
             }
           ),
-          /* @__PURE__ */ jsx69(
+          /* @__PURE__ */ jsx71(
             Tab,
             {
               selected: tab === "roles",
@@ -37159,7 +37935,7 @@ function UserFormDialog({
               children: "Roles"
             }
           ),
-          /* @__PURE__ */ jsx69(
+          /* @__PURE__ */ jsx71(
             Tab,
             {
               selected: tab === "sites",
@@ -37172,16 +37948,16 @@ function UserFormDialog({
             }
           )
         ] }),
-        /* @__PURE__ */ jsx69(TabPanel, { children: /* @__PURE__ */ jsx69(WindowBody, { children: tab === "general" ? isSelf ? /* @__PURE__ */ jsxs44(Fragment21, { children: [
+        /* @__PURE__ */ jsx71(TabPanel, { children: /* @__PURE__ */ jsx71(WindowBody, { children: tab === "general" ? isSelf ? /* @__PURE__ */ jsxs44(Fragment22, { children: [
           /* @__PURE__ */ jsxs44(FieldRow, { className: "info-icon-row", children: [
-            /* @__PURE__ */ jsx69("span", { className: "info-icon dialog-info", "aria-hidden": true }),
+            /* @__PURE__ */ jsx71("span", { className: "info-icon dialog-info", "aria-hidden": true }),
             /* @__PURE__ */ jsxs44("p", { style: { margin: 0, flex: "1 1 auto" }, children: [
               "Your personal profile (name, email, avatar, password, and more) is edited in ",
-              /* @__PURE__ */ jsx69("strong", { children: "My Account" }),
+              /* @__PURE__ */ jsx71("strong", { children: "My Account" }),
               ". Use the button below to open it. Roles and Sites on the other tabs still apply here."
             ] })
           ] }),
-          /* @__PURE__ */ jsx69(FieldRow, { style: { marginTop: 12 }, children: /* @__PURE__ */ jsx69(
+          /* @__PURE__ */ jsx71(FieldRow, { style: { marginTop: 12 }, children: /* @__PURE__ */ jsx71(
             Button,
             {
               type: "button",
@@ -37192,7 +37968,7 @@ function UserFormDialog({
             }
           ) })
         ] }) : /* @__PURE__ */ jsxs44("div", { className: "stack user-form-general-fields", style: { gap: 8 }, children: [
-          /* @__PURE__ */ jsx69(
+          /* @__PURE__ */ jsx71(
             TextBox,
             {
               id: nameId,
@@ -37205,7 +37981,7 @@ function UserFormDialog({
               autoFocus: true
             }
           ),
-          /* @__PURE__ */ jsx69(
+          /* @__PURE__ */ jsx71(
             TextBox,
             {
               id: emailId,
@@ -37218,7 +37994,7 @@ function UserFormDialog({
               disabled: busy
             }
           ),
-          mode === "new" ? /* @__PURE__ */ jsx69(
+          mode === "new" ? /* @__PURE__ */ jsx71(
             TextBox,
             {
               id: passwordId,
@@ -37231,7 +38007,7 @@ function UserFormDialog({
               disabled: busy
             }
           ) : null,
-          /* @__PURE__ */ jsx69(
+          /* @__PURE__ */ jsx71(
             TextBox,
             {
               id: telId,
@@ -37242,7 +38018,7 @@ function UserFormDialog({
               disabled: busy
             }
           ),
-          /* @__PURE__ */ jsx69(
+          /* @__PURE__ */ jsx71(
             TextBox,
             {
               id: addressId,
@@ -37253,7 +38029,7 @@ function UserFormDialog({
               disabled: busy
             }
           ),
-          /* @__PURE__ */ jsx69(
+          /* @__PURE__ */ jsx71(
             TextBox,
             {
               id: zipId,
@@ -37264,7 +38040,7 @@ function UserFormDialog({
               disabled: busy
             }
           ),
-          /* @__PURE__ */ jsx69(
+          /* @__PURE__ */ jsx71(
             TextBox,
             {
               id: cityId,
@@ -37275,7 +38051,7 @@ function UserFormDialog({
               disabled: busy
             }
           ),
-          /* @__PURE__ */ jsx69(
+          /* @__PURE__ */ jsx71(
             TextBox,
             {
               id: countryId,
@@ -37286,20 +38062,20 @@ function UserFormDialog({
               disabled: busy
             }
           )
-        ] }) : tab === "roles" ? /* @__PURE__ */ jsxs44(Fragment21, { children: [
-          /* @__PURE__ */ jsx69("p", { style: { marginTop: 0, marginBottom: 8 }, children: "Global roles below. Site Admin is assigned per site on the Sites tab." }),
-          /* @__PURE__ */ jsx69(
+        ] }) : tab === "roles" ? /* @__PURE__ */ jsxs44(Fragment22, { children: [
+          /* @__PURE__ */ jsx71("p", { style: { marginTop: 0, marginBottom: 8 }, children: "Global roles below. Site Admin is assigned per site on the Sites tab." }),
+          /* @__PURE__ */ jsx71(
             SunkenPanel,
             {
               scrollable: true,
               tone: "white",
               className: "user-form-role-list",
-              children: assignedRoles.length === 0 ? /* @__PURE__ */ jsx69("p", { style: { margin: 8 }, children: "No roles assigned." }) : /* @__PURE__ */ jsxs44(Table, { "aria-label": "Assigned roles", children: [
-                /* @__PURE__ */ jsx69("thead", { children: /* @__PURE__ */ jsxs44("tr", { children: [
-                  /* @__PURE__ */ jsx69("th", { children: "Name" }),
-                  /* @__PURE__ */ jsx69("th", { children: "Label" })
+              children: assignedRoles.length === 0 ? /* @__PURE__ */ jsx71("p", { style: { margin: 8 }, children: "No roles assigned." }) : /* @__PURE__ */ jsxs44(Table, { "aria-label": "Assigned roles", children: [
+                /* @__PURE__ */ jsx71("thead", { children: /* @__PURE__ */ jsxs44("tr", { children: [
+                  /* @__PURE__ */ jsx71("th", { children: "Name" }),
+                  /* @__PURE__ */ jsx71("th", { children: "Label" })
                 ] }) }),
-                /* @__PURE__ */ jsx69("tbody", { children: assignedRoles.map((row) => /* @__PURE__ */ jsxs44(
+                /* @__PURE__ */ jsx71("tbody", { children: assignedRoles.map((row) => /* @__PURE__ */ jsxs44(
                   TableRow,
                   {
                     highlighted: selectedRoleId === row.id,
@@ -37307,8 +38083,8 @@ function UserFormDialog({
                       (current) => current === row.id ? null : row.id
                     ),
                     children: [
-                      /* @__PURE__ */ jsx69("td", { children: row.name }),
-                      /* @__PURE__ */ jsx69("td", { children: row.label })
+                      /* @__PURE__ */ jsx71("td", { children: row.name }),
+                      /* @__PURE__ */ jsx71("td", { children: row.label })
                     ]
                   },
                   row.id
@@ -37330,7 +38106,7 @@ function UserFormDialog({
                   setAssignRoleId(value === "" ? null : Number(value));
                 },
                 children: [
-                  /* @__PURE__ */ jsx69("option", { value: "", children: assignableRoles.length === 0 ? "None available" : "Select a role\u2026" }),
+                  /* @__PURE__ */ jsx71("option", { value: "", children: assignableRoles.length === 0 ? "None available" : "Select a role\u2026" }),
                   assignableRoles.map((role) => /* @__PURE__ */ jsxs44("option", { value: role.id, children: [
                     role.label,
                     " (",
@@ -37340,7 +38116,7 @@ function UserFormDialog({
                 ]
               }
             ),
-            /* @__PURE__ */ jsx69(
+            /* @__PURE__ */ jsx71(
               Button,
               {
                 type: "button",
@@ -37352,7 +38128,7 @@ function UserFormDialog({
             )
           ] }),
           /* @__PURE__ */ jsxs44(FieldRow, { className: "justify-end", style: { marginTop: 8 }, children: [
-            /* @__PURE__ */ jsx69(
+            /* @__PURE__ */ jsx71(
               Button,
               {
                 type: "button",
@@ -37362,7 +38138,7 @@ function UserFormDialog({
                 children: "Add\u2026"
               }
             ),
-            /* @__PURE__ */ jsx69(
+            /* @__PURE__ */ jsx71(
               Button,
               {
                 type: "button",
@@ -37373,20 +38149,20 @@ function UserFormDialog({
               }
             )
           ] })
-        ] }) : /* @__PURE__ */ jsxs44(Fragment21, { children: [
-          /* @__PURE__ */ jsx69("p", { style: { marginTop: 0, marginBottom: 8 }, children: "One role per site. Administrator cannot be used as a site role." }),
-          /* @__PURE__ */ jsx69(
+        ] }) : /* @__PURE__ */ jsxs44(Fragment22, { children: [
+          /* @__PURE__ */ jsx71("p", { style: { marginTop: 0, marginBottom: 8 }, children: "One role per site. Administrator cannot be used as a site role." }),
+          /* @__PURE__ */ jsx71(
             SunkenPanel,
             {
               scrollable: true,
               tone: "white",
               className: "user-form-site-list",
-              children: assignedSites.length === 0 ? /* @__PURE__ */ jsx69("p", { style: { margin: 8 }, children: "No site assignments." }) : /* @__PURE__ */ jsxs44(Table, { "aria-label": "Site assignments", children: [
-                /* @__PURE__ */ jsx69("thead", { children: /* @__PURE__ */ jsxs44("tr", { children: [
-                  /* @__PURE__ */ jsx69("th", { children: "Site" }),
-                  /* @__PURE__ */ jsx69("th", { children: "Role" })
+              children: assignedSites.length === 0 ? /* @__PURE__ */ jsx71("p", { style: { margin: 8 }, children: "No site assignments." }) : /* @__PURE__ */ jsxs44(Table, { "aria-label": "Site assignments", children: [
+                /* @__PURE__ */ jsx71("thead", { children: /* @__PURE__ */ jsxs44("tr", { children: [
+                  /* @__PURE__ */ jsx71("th", { children: "Site" }),
+                  /* @__PURE__ */ jsx71("th", { children: "Role" })
                 ] }) }),
-                /* @__PURE__ */ jsx69("tbody", { children: assignedSites.map((row) => /* @__PURE__ */ jsxs44(
+                /* @__PURE__ */ jsx71("tbody", { children: assignedSites.map((row) => /* @__PURE__ */ jsxs44(
                   TableRow,
                   {
                     highlighted: selectedSiteId === row.siteId,
@@ -37394,7 +38170,7 @@ function UserFormDialog({
                       (current) => current === row.siteId ? null : row.siteId
                     ),
                     children: [
-                      /* @__PURE__ */ jsx69("td", { children: row.siteName }),
+                      /* @__PURE__ */ jsx71("td", { children: row.siteName }),
                       /* @__PURE__ */ jsxs44("td", { children: [
                         row.role.label,
                         " (",
@@ -37408,7 +38184,7 @@ function UserFormDialog({
               ] })
             }
           ),
-          /* @__PURE__ */ jsx69(FieldRow, { style: { marginTop: 8 }, children: /* @__PURE__ */ jsxs44(
+          /* @__PURE__ */ jsx71(FieldRow, { style: { marginTop: 8 }, children: /* @__PURE__ */ jsxs44(
             Select,
             {
               id: assignSiteSelectId,
@@ -37421,8 +38197,8 @@ function UserFormDialog({
                 setAssignSiteId(value === "" ? null : Number(value));
               },
               children: [
-                /* @__PURE__ */ jsx69("option", { value: "", children: assignableSites.length === 0 ? "None available" : "Select a site\u2026" }),
-                assignableSites.map((site) => /* @__PURE__ */ jsx69("option", { value: site.id, children: site.name }, site.id))
+                /* @__PURE__ */ jsx71("option", { value: "", children: assignableSites.length === 0 ? "None available" : "Select a site\u2026" }),
+                assignableSites.map((site) => /* @__PURE__ */ jsx71("option", { value: site.id, children: site.name }, site.id))
               ]
             }
           ) }),
@@ -37440,7 +38216,7 @@ function UserFormDialog({
                   setAssignSiteRoleId(value === "" ? null : Number(value));
                 },
                 children: [
-                  /* @__PURE__ */ jsx69("option", { value: "", children: siteRoleOptions.length === 0 ? "None available" : "Select a role\u2026" }),
+                  /* @__PURE__ */ jsx71("option", { value: "", children: siteRoleOptions.length === 0 ? "None available" : "Select a role\u2026" }),
                   siteRoleOptions.map((role) => /* @__PURE__ */ jsxs44("option", { value: role.id, children: [
                     role.label,
                     " (",
@@ -37450,7 +38226,7 @@ function UserFormDialog({
                 ]
               }
             ),
-            /* @__PURE__ */ jsx69(
+            /* @__PURE__ */ jsx71(
               Button,
               {
                 type: "button",
@@ -37461,7 +38237,7 @@ function UserFormDialog({
               }
             )
           ] }),
-          /* @__PURE__ */ jsx69(FieldRow, { className: "justify-end", style: { marginTop: 8 }, children: /* @__PURE__ */ jsx69(
+          /* @__PURE__ */ jsx71(FieldRow, { className: "justify-end", style: { marginTop: 8 }, children: /* @__PURE__ */ jsx71(
             Button,
             {
               type: "button",
@@ -37472,9 +38248,9 @@ function UserFormDialog({
             }
           ) })
         ] }) }) }),
-        /* @__PURE__ */ jsx69(FieldRow, { className: "justify-end site-form-dialog-actions", children: readOnly ? /* @__PURE__ */ jsx69(Button, { type: "button", isDefault: true, accessKey: "c", onClick: onClose, children: "Close" }) : /* @__PURE__ */ jsxs44(Fragment21, { children: [
-          /* @__PURE__ */ jsx69(Button, { type: "submit", isDefault: true, accessKey: "o", loading: saving, children: "OK" }),
-          /* @__PURE__ */ jsx69(
+        /* @__PURE__ */ jsx71(FieldRow, { className: "justify-end site-form-dialog-actions", children: readOnly ? /* @__PURE__ */ jsx71(Button, { type: "button", isDefault: true, accessKey: "c", onClick: onClose, children: "Close" }) : /* @__PURE__ */ jsxs44(Fragment22, { children: [
+          /* @__PURE__ */ jsx71(Button, { type: "submit", isDefault: true, accessKey: "o", loading: saving, children: "OK" }),
+          /* @__PURE__ */ jsx71(
             Button,
             {
               type: "button",
@@ -37491,8 +38267,8 @@ function UserFormDialog({
 }
 
 // src/admin/components/UsersWindow/SetPasswordDialog.tsx
-import { useEffect as useEffect29, useId as useId12, useState as useState28 } from "react";
-import { jsx as jsx70, jsxs as jsxs45 } from "react/jsx-runtime";
+import { useEffect as useEffect30, useId as useId12, useState as useState30 } from "react";
+import { jsx as jsx72, jsxs as jsxs45 } from "react/jsx-runtime";
 function SetPasswordDialog({
   userId,
   userEmail,
@@ -37507,12 +38283,12 @@ function SetPasswordDialog({
   const currentId = useId12();
   const passwordId = useId12();
   const confirmId = useId12();
-  const [currentPassword, setCurrentPassword] = useState28("");
-  const [password, setPassword] = useState28("");
-  const [confirmPassword, setConfirmPassword] = useState28("");
-  const [localErrors, setLocalErrors] = useState28({});
+  const [currentPassword, setCurrentPassword] = useState30("");
+  const [password, setPassword] = useState30("");
+  const [confirmPassword, setConfirmPassword] = useState30("");
+  const [localErrors, setLocalErrors] = useState30({});
   const requireCurrent = mode === "self";
-  useEffect29(() => {
+  useEffect30(() => {
     setLocalErrors({});
   }, [fieldErrors]);
   const mergedErrors = {
@@ -37561,18 +38337,18 @@ function SetPasswordDialog({
       password
     });
   };
-  return /* @__PURE__ */ jsx70(
+  return /* @__PURE__ */ jsx72(
     PaneWindowShell,
     {
       className: cn("set-password-dialog", className),
       width: 420,
       title: "Set Password",
       titleIcon: "users",
-      titleBarControls: /* @__PURE__ */ jsx70(TitleBarControls, { children: /* @__PURE__ */ jsx70(TitleBarControl, { action: "Close", onClick: onClose }) }),
-      children: /* @__PURE__ */ jsx70("form", { onSubmit: handleSubmit, noValidate: true, children: /* @__PURE__ */ jsxs45(WindowBody, { children: [
+      titleBarControls: /* @__PURE__ */ jsx72(TitleBarControls, { children: /* @__PURE__ */ jsx72(TitleBarControl, { action: "Close", onClick: onClose }) }),
+      children: /* @__PURE__ */ jsx72("form", { onSubmit: handleSubmit, noValidate: true, children: /* @__PURE__ */ jsxs45(WindowBody, { children: [
         /* @__PURE__ */ jsxs45("p", { style: { marginTop: 0 }, children: [
           "Set a new password for ",
-          /* @__PURE__ */ jsx70("strong", { children: userEmail }),
+          /* @__PURE__ */ jsx72("strong", { children: userEmail }),
           "."
         ] }),
         /* @__PURE__ */ jsxs45(FieldRow, { style: { alignItems: "flex-start" }, children: [
@@ -37582,7 +38358,7 @@ function SetPasswordDialog({
               className: "stack",
               style: { flex: "1 1 auto", minWidth: 0, gap: 8 },
               children: [
-                requireCurrent ? /* @__PURE__ */ jsx70(FieldRow, { children: /* @__PURE__ */ jsx70(
+                requireCurrent ? /* @__PURE__ */ jsx72(FieldRow, { children: /* @__PURE__ */ jsx72(
                   TextBox,
                   {
                     id: currentId,
@@ -37596,7 +38372,7 @@ function SetPasswordDialog({
                     autoFocus: true
                   }
                 ) }) : null,
-                /* @__PURE__ */ jsx70(FieldRow, { children: /* @__PURE__ */ jsx70(
+                /* @__PURE__ */ jsx72(FieldRow, { children: /* @__PURE__ */ jsx72(
                   TextBox,
                   {
                     id: passwordId,
@@ -37610,7 +38386,7 @@ function SetPasswordDialog({
                     autoFocus: !requireCurrent
                   }
                 ) }),
-                /* @__PURE__ */ jsx70(FieldRow, { children: /* @__PURE__ */ jsx70(
+                /* @__PURE__ */ jsx72(FieldRow, { children: /* @__PURE__ */ jsx72(
                   TextBox,
                   {
                     id: confirmId,
@@ -37632,7 +38408,7 @@ function SetPasswordDialog({
               className: "stack",
               style: { flex: "0 0 auto", width: "5.5em", gap: 8 },
               children: [
-                /* @__PURE__ */ jsx70(
+                /* @__PURE__ */ jsx72(
                   Button,
                   {
                     type: "submit",
@@ -37643,7 +38419,7 @@ function SetPasswordDialog({
                     children: "OK"
                   }
                 ),
-                /* @__PURE__ */ jsx70(
+                /* @__PURE__ */ jsx72(
                   Button,
                   {
                     type: "button",
@@ -37664,7 +38440,7 @@ function SetPasswordDialog({
 }
 
 // src/admin/components/UsersWindow/UsersWindow.tsx
-import { Fragment as Fragment22, jsx as jsx71, jsxs as jsxs46 } from "react/jsx-runtime";
+import { Fragment as Fragment23, jsx as jsx73, jsxs as jsxs46 } from "react/jsx-runtime";
 var DEFAULT_CAPABILITIES = {
   listUsers: false,
   viewUser: false,
@@ -37747,21 +38523,21 @@ function UsersWindow({
     viewUser: canEdit,
     listUsers: canEdit
   };
-  const [selectedId, setSelectedId] = useState29(null);
-  const [form, setForm] = useState29({ open: false });
-  const [passwordDialog, setPasswordDialog] = useState29({
+  const [selectedId, setSelectedId] = useState31(null);
+  const [form, setForm] = useState31({ open: false });
+  const [passwordDialog, setPasswordDialog] = useState31({
     open: false
   });
-  const [showFormErrors, setShowFormErrors] = useState29(false);
-  const [showPasswordErrors, setShowPasswordErrors] = useState29(false);
-  const [alert, setAlert] = useState29(null);
-  const [confirmDelete, setConfirmDelete] = useState29(null);
-  const wasSavingRef = useRef15(false);
-  const wasSettingPasswordRef = useRef15(false);
-  const alertSoundKeyRef = useRef15(null);
-  const confirmSoundKeyRef = useRef15(null);
-  const appliedPreferIdRef = useRef15(null);
-  const showErrorAlert = useCallback10(
+  const [showFormErrors, setShowFormErrors] = useState31(false);
+  const [showPasswordErrors, setShowPasswordErrors] = useState31(false);
+  const [alert, setAlert] = useState31(null);
+  const [confirmDelete, setConfirmDelete] = useState31(null);
+  const wasSavingRef = useRef17(false);
+  const wasSettingPasswordRef = useRef17(false);
+  const alertSoundKeyRef = useRef17(null);
+  const confirmSoundKeyRef = useRef17(null);
+  const appliedPreferIdRef = useRef17(null);
+  const showErrorAlert = useCallback11(
     (message, title = "Error") => {
       const key = `${title}\0${message}`;
       setAlert({ title, message });
@@ -37772,12 +38548,12 @@ function UsersWindow({
     },
     [errorSoundUrl]
   );
-  const closeAlert = useCallback10(() => {
+  const closeAlert = useCallback11(() => {
     setAlert(null);
     alertSoundKeyRef.current = null;
     onAlertClose?.();
   }, [onAlertClose]);
-  const closeDeleteConfirm = useCallback10(() => {
+  const closeDeleteConfirm = useCallback11(() => {
     setConfirmDelete(null);
     confirmSoundKeyRef.current = null;
   }, []);
@@ -37789,7 +38565,7 @@ function UsersWindow({
     setPasswordDialog({ open: false });
     setShowPasswordErrors(false);
   };
-  useEffect30(() => {
+  useEffect31(() => {
     if (preferSelectedId == null) {
       appliedPreferIdRef.current = null;
       return;
@@ -37802,26 +38578,26 @@ function UsersWindow({
       appliedPreferIdRef.current = preferSelectedId;
     }
   }, [preferSelectedId, users]);
-  useEffect30(() => {
+  useEffect31(() => {
     if (error) {
       showErrorAlert(error);
     }
   }, [error, showErrorAlert]);
-  useEffect30(() => {
+  useEffect31(() => {
     const message = formatSaveErrors5(formError, fieldErrors);
     if (message) {
       setShowFormErrors(true);
       showErrorAlert(message);
     }
   }, [formError, fieldErrors, showErrorAlert]);
-  useEffect30(() => {
+  useEffect31(() => {
     const message = formatPasswordErrors(passwordFormError, passwordFieldErrors);
     if (message) {
       setShowPasswordErrors(true);
       showErrorAlert(message);
     }
   }, [passwordFormError, passwordFieldErrors, showErrorAlert]);
-  useEffect30(() => {
+  useEffect31(() => {
     if (wasSavingRef.current && !saving && form.open && !formError) {
       const hasFieldError = Boolean(fieldErrors?.email) || Boolean(fieldErrors?.password) || Boolean(fieldErrors?.roleIds) || Boolean(fieldErrors?.siteAssignments);
       if (!hasFieldError) {
@@ -37830,7 +38606,7 @@ function UsersWindow({
     }
     wasSavingRef.current = saving;
   }, [saving, form.open, formError, fieldErrors]);
-  useEffect30(() => {
+  useEffect31(() => {
     if (wasSettingPasswordRef.current && !settingPassword && passwordDialog.open && !passwordFormError) {
       const hasFieldError = Boolean(passwordFieldErrors?.currentPassword) || Boolean(passwordFieldErrors?.password) || Boolean(passwordFieldErrors?.confirmPassword);
       if (!hasFieldError) {
@@ -37936,15 +38712,81 @@ function UsersWindow({
       mode: self ? "self" : "other"
     });
   };
-  const handleDelete = () => {
-    if (!canDeleteSelected || !selected) {
+  const requestDeleteUser = (user) => {
+    const self = currentUserId != null && user.id === currentUserId;
+    if (!caps.deleteUser || !onDelete || self) {
       return;
     }
-    setConfirmDelete({ user: selected });
-    if (confirmSoundKeyRef.current !== String(selected.id)) {
-      confirmSoundKeyRef.current = String(selected.id);
+    setConfirmDelete({ user });
+    if (confirmSoundKeyRef.current !== String(user.id)) {
+      confirmSoundKeyRef.current = String(user.id);
       playAdminSound("chord", errorSoundUrl);
     }
+  };
+  const handleDelete = () => {
+    if (!selected) {
+      return;
+    }
+    requestDeleteUser(selected);
+  };
+  const { openContextMenu, contextMenu } = useAdminContextMenu();
+  const openUserRowMenu = (user, event) => {
+    onClearStatusMessage?.();
+    setSelectedId(user.id);
+    const self = currentUserId != null && user.id === currentUserId;
+    const canOpen = self ? caps.editUser : caps.editUser || caps.viewUser;
+    const canSetPassword = Boolean(onSetPassword) && (self || caps.editUser);
+    openContextMenu(
+      event,
+      [
+        {
+          kind: "item",
+          id: "settings",
+          label: "Change Settings\u2026",
+          accessKey: "S",
+          disabled: busy || !canOpen,
+          onSelect: () => openChangeSettings(user)
+        },
+        {
+          kind: "item",
+          id: "password",
+          label: "Set Password\u2026",
+          accessKey: "P",
+          disabled: busy || !canSetPassword,
+          onSelect: () => openSetPassword(user)
+        },
+        { kind: "separator", id: "user-sep" },
+        {
+          kind: "item",
+          id: "delete",
+          label: "Delete",
+          accessKey: "D",
+          icon: menuGlyph("delete"),
+          disabled: busy || !caps.deleteUser || !onDelete || self,
+          onSelect: () => requestDeleteUser(user)
+        }
+      ],
+      "User"
+    );
+  };
+  const openUsersEmptyMenu = (event) => {
+    if (event.target.closest("tr")) {
+      return;
+    }
+    openContextMenu(
+      event,
+      [
+        {
+          kind: "item",
+          id: "new",
+          label: "New User\u2026",
+          accessKey: "N",
+          disabled: busy || !canCreate,
+          onSelect: openNew
+        }
+      ],
+      "Users"
+    );
   };
   const confirmDeleteUser = () => {
     if (!confirmDelete || !onDelete) {
@@ -37957,7 +38799,7 @@ function UsersWindow({
   const handleCancel = () => {
     (onCancel ?? onClose)();
   };
-  return /* @__PURE__ */ jsx71(
+  return /* @__PURE__ */ jsx73(
     HeadingPanelWindow,
     {
       className: cn("users-window", className),
@@ -37967,16 +38809,16 @@ function UsersWindow({
       title: "Users",
       titleIcon: "users",
       titleBarControls: /* @__PURE__ */ jsxs46(TitleBarControls, { children: [
-        /* @__PURE__ */ jsx71(TitleBarControl, { action: "Minimize", onClick: onMinimize }),
-        /* @__PURE__ */ jsx71(TitleBarControl, { action: "Close", onClick: onClose })
+        /* @__PURE__ */ jsx73(TitleBarControl, { action: "Minimize", onClick: onMinimize }),
+        /* @__PURE__ */ jsx73(TitleBarControl, { action: "Close", onClick: onClose })
       ] }),
       onMouseDown: onActivate,
       actions: /* @__PURE__ */ jsxs46(FieldRow, { className: "justify-end", children: [
-        /* @__PURE__ */ jsx71(Button, { type: "button", isDefault: true, accessKey: "c", onClick: onClose, children: "Close" }),
-        /* @__PURE__ */ jsx71(Button, { type: "button", accessKey: "a", disabled: true, onClick: handleCancel, children: "Cancel" })
+        /* @__PURE__ */ jsx73(Button, { type: "button", isDefault: true, accessKey: "c", onClick: onClose, children: "Close" }),
+        /* @__PURE__ */ jsx73(Button, { type: "button", accessKey: "a", disabled: true, onClick: handleCancel, children: "Cancel" })
       ] }),
-      children: /* @__PURE__ */ jsxs46(Fragment22, { children: [
-        /* @__PURE__ */ jsx71(TabList, { children: /* @__PURE__ */ jsx71(
+      children: /* @__PURE__ */ jsxs46(Fragment23, { children: [
+        /* @__PURE__ */ jsx73(TabList, { children: /* @__PURE__ */ jsx73(
           Tab,
           {
             selected: true,
@@ -37985,14 +38827,14 @@ function UsersWindow({
             children: "User List"
           }
         ) }),
-        /* @__PURE__ */ jsx71(TabPanel, { children: /* @__PURE__ */ jsxs46(WindowBody, { children: [
+        /* @__PURE__ */ jsx73(TabPanel, { children: /* @__PURE__ */ jsxs46(WindowBody, { children: [
           /* @__PURE__ */ jsxs46(FieldRow, { className: "info-icon-row", style: { alignItems: "flex-start" }, children: [
-            /* @__PURE__ */ jsx71("span", { className: "info-icon user-list", "aria-hidden": true }),
-            /* @__PURE__ */ jsx71("p", { style: { margin: 0, flex: "1 1 auto" }, children: "The list below shows all the users set up for this computer. Each user can be assigned global roles and per-site roles." })
+            /* @__PURE__ */ jsx73("span", { className: "info-icon user-list", "aria-hidden": true }),
+            /* @__PURE__ */ jsx73("p", { style: { margin: 0, flex: "1 1 auto" }, children: "The list below shows all the users set up for this computer. Each user can be assigned global roles and per-site roles." })
           ] }),
-          /* @__PURE__ */ jsx71("p", { style: { margin: "20px 0 0" }, children: "Users" }),
+          /* @__PURE__ */ jsx73("p", { style: { margin: "20px 0 0" }, children: "Users" }),
           /* @__PURE__ */ jsxs46(FieldRow, { style: { alignItems: "stretch", marginTop: 4 }, children: [
-            /* @__PURE__ */ jsx71(
+            /* @__PURE__ */ jsx73(
               SunkenPanel,
               {
                 scrollable: true,
@@ -38003,12 +38845,13 @@ function UsersWindow({
                   height: listHeight,
                   boxSizing: "border-box"
                 },
-                children: loading && users.length === 0 ? /* @__PURE__ */ jsx71("p", { style: { margin: 8 }, children: "Loading users\u2026" }) : users.length === 0 ? /* @__PURE__ */ jsx71("p", { style: { margin: 8 }, children: "No users yet." }) : /* @__PURE__ */ jsxs46(Table, { "aria-label": "Users", className: "users-list-table", children: [
-                  /* @__PURE__ */ jsx71("thead", { children: /* @__PURE__ */ jsxs46("tr", { children: [
-                    /* @__PURE__ */ jsx71("th", { children: "Name" }),
-                    /* @__PURE__ */ jsx71("th", { children: "Roles" })
+                onContextMenu: openUsersEmptyMenu,
+                children: loading && users.length === 0 ? /* @__PURE__ */ jsx73("p", { style: { margin: 8 }, children: "Loading users\u2026" }) : users.length === 0 ? /* @__PURE__ */ jsx73("p", { style: { margin: 8 }, children: "No users yet." }) : /* @__PURE__ */ jsxs46(Table, { "aria-label": "Users", className: "users-list-table", children: [
+                  /* @__PURE__ */ jsx73("thead", { children: /* @__PURE__ */ jsxs46("tr", { children: [
+                    /* @__PURE__ */ jsx73("th", { children: "Name" }),
+                    /* @__PURE__ */ jsx73("th", { children: "Roles" })
                   ] }) }),
-                  /* @__PURE__ */ jsx71("tbody", { children: users.map((user) => {
+                  /* @__PURE__ */ jsx73("tbody", { children: users.map((user) => {
                     const name = user.displayName?.trim() || user.email;
                     const roleNames = user.roles.map((role) => role.name).join(", ");
                     return /* @__PURE__ */ jsxs46(
@@ -38017,9 +38860,10 @@ function UsersWindow({
                         highlighted: selectedId === user.id,
                         onClick: () => selectUser(user.id),
                         onDoubleClick: () => openChangeSettings(user),
+                        onContextMenu: (event) => openUserRowMenu(user, event),
                         children: [
-                          /* @__PURE__ */ jsx71("td", { title: name, children: name }),
-                          /* @__PURE__ */ jsx71("td", { title: roleNames, children: roleNames || "\u2014" })
+                          /* @__PURE__ */ jsx73("td", { title: name, children: name }),
+                          /* @__PURE__ */ jsx73("td", { title: roleNames, children: roleNames || "\u2014" })
                         ]
                       },
                       user.id
@@ -38034,7 +38878,7 @@ function UsersWindow({
                 className: "stack",
                 style: { flex: "0 0 auto", width: "7.5em", gap: 8 },
                 children: [
-                  caps.createUser ? /* @__PURE__ */ jsx71(
+                  caps.createUser ? /* @__PURE__ */ jsx73(
                     Button,
                     {
                       type: "button",
@@ -38045,7 +38889,7 @@ function UsersWindow({
                       children: "New User\u2026"
                     }
                   ) : null,
-                  caps.deleteUser ? /* @__PURE__ */ jsx71(
+                  caps.deleteUser ? /* @__PURE__ */ jsx73(
                     Button,
                     {
                       type: "button",
@@ -38062,11 +38906,11 @@ function UsersWindow({
           ] }),
           /* @__PURE__ */ jsxs46(GroupBox, { legend: settingsLegend, style: { marginTop: 20 }, children: [
             /* @__PURE__ */ jsxs46(FieldRow, { className: "info-icon-row", style: { alignItems: "flex-start", marginBottom: 10 }, children: [
-              /* @__PURE__ */ jsx71("span", { className: "info-icon change-password", "aria-hidden": true }),
-              /* @__PURE__ */ jsx71("p", { style: { margin: 0, flex: "1 1 auto" }, children: "Use these buttons to specify a password or to change a user's roles and site assignments." })
+              /* @__PURE__ */ jsx73("span", { className: "info-icon change-password", "aria-hidden": true }),
+              /* @__PURE__ */ jsx73("p", { style: { margin: 0, flex: "1 1 auto" }, children: "Use these buttons to specify a password or to change a user's roles and site assignments." })
             ] }),
             /* @__PURE__ */ jsxs46(FieldRow, { children: [
-              /* @__PURE__ */ jsx71(
+              /* @__PURE__ */ jsx73(
                 Button,
                 {
                   type: "button",
@@ -38076,7 +38920,7 @@ function UsersWindow({
                   children: "Set Password\u2026"
                 }
               ),
-              /* @__PURE__ */ jsx71(
+              /* @__PURE__ */ jsx73(
                 Button,
                 {
                   type: "button",
@@ -38089,7 +38933,7 @@ function UsersWindow({
             ] })
           ] })
         ] }) }),
-        form.open ? /* @__PURE__ */ jsx71(DesktopModal, { dingSoundUrl, children: /* @__PURE__ */ jsx71(
+        form.open ? /* @__PURE__ */ jsx73(DesktopModal, { dingSoundUrl, children: /* @__PURE__ */ jsx73(
           UserFormDialog,
           {
             mode: form.mode,
@@ -38124,7 +38968,7 @@ function UsersWindow({
           },
           `${form.mode}-${form.userId ?? "new"}-${form.readOnly}-${form.isSelf}`
         ) }) : null,
-        passwordDialog.open ? /* @__PURE__ */ jsx71(DesktopModal, { dingSoundUrl, children: /* @__PURE__ */ jsx71(
+        passwordDialog.open ? /* @__PURE__ */ jsx73(DesktopModal, { dingSoundUrl, children: /* @__PURE__ */ jsx73(
           SetPasswordDialog,
           {
             userId: passwordDialog.userId,
@@ -38138,7 +38982,7 @@ function UsersWindow({
           },
           `${passwordDialog.userId}-${passwordDialog.mode}`
         ) }) : null,
-        confirmDelete ? /* @__PURE__ */ jsx71(DesktopModal, { dingSoundUrl, children: /* @__PURE__ */ jsx71(
+        confirmDelete ? /* @__PURE__ */ jsx73(DesktopModal, { dingSoundUrl, children: /* @__PURE__ */ jsx73(
           MessageDialog,
           {
             type: "question",
@@ -38148,7 +38992,7 @@ function UsersWindow({
             onConfirm: confirmDeleteUser
           }
         ) }) : null,
-        alert ? /* @__PURE__ */ jsx71(DesktopModal, { layer: "alert", dingSoundUrl, children: /* @__PURE__ */ jsx71(
+        alert ? /* @__PURE__ */ jsx73(DesktopModal, { layer: "alert", dingSoundUrl, children: /* @__PURE__ */ jsx73(
           MessageDialog,
           {
             type: "error",
@@ -38156,17 +39000,18 @@ function UsersWindow({
             message: alert.message,
             onClose: closeAlert
           }
-        ) }) : null
+        ) }) : null,
+        contextMenu
       ] })
     }
   );
 }
 
 // src/admin/components/MyAccount/MyAccountWindow.tsx
-import { useEffect as useEffect31, useId as useId14, useMemo as useMemo13, useState as useState32 } from "react";
+import { useEffect as useEffect32, useId as useId14, useMemo as useMemo13, useState as useState34 } from "react";
 
 // src/admin/components/MyAccount/AvatarCropModal.tsx
-import { useRef as useRef16, useState as useState30 } from "react";
+import { useRef as useRef18, useState as useState32 } from "react";
 
 // node_modules/react-image-crop/dist/index.js
 import e2, { PureComponent as t2, createRef as n2 } from "react";
@@ -38743,7 +39588,7 @@ function md5(str) {
 }
 
 // src/admin/components/MyAccount/AvatarCropModal.tsx
-import { jsx as jsx72, jsxs as jsxs47 } from "react/jsx-runtime";
+import { jsx as jsx74, jsxs as jsxs47 } from "react/jsx-runtime";
 function initialCrop(mediaWidth, mediaHeight) {
   return c2(
     s2({ unit: "%", width: 90 }, 1, mediaWidth, mediaHeight),
@@ -38757,10 +39602,10 @@ function AvatarCropModal({
   onClose,
   onError: onError2
 }) {
-  const imgRef = useRef16(null);
-  const [crop, setCrop] = useState30();
-  const [completed, setCompleted] = useState30();
-  const [busy, setBusy] = useState30(false);
+  const imgRef = useRef18(null);
+  const [crop, setCrop] = useState32();
+  const [completed, setCompleted] = useState32();
+  const [busy, setBusy] = useState32(false);
   const handleSubmit = async (event) => {
     event.preventDefault();
     const image = imgRef.current;
@@ -38778,17 +39623,17 @@ function AvatarCropModal({
       setBusy(false);
     }
   };
-  return /* @__PURE__ */ jsx72(
+  return /* @__PURE__ */ jsx74(
     PaneWindowShell,
     {
       className: "avatar-crop-dialog",
       width: 420,
       title: "Crop Avatar",
       titleIcon: "users",
-      titleBarControls: /* @__PURE__ */ jsx72(TitleBarControls, { children: /* @__PURE__ */ jsx72(TitleBarControl, { action: "Close", onClick: onClose }) }),
-      children: /* @__PURE__ */ jsx72("form", { onSubmit: (e3) => void handleSubmit(e3), children: /* @__PURE__ */ jsxs47(WindowBody, { children: [
-        /* @__PURE__ */ jsx72("p", { style: { marginTop: 0 }, children: "Drag to select a square area." }),
-        /* @__PURE__ */ jsx72(
+      titleBarControls: /* @__PURE__ */ jsx74(TitleBarControls, { children: /* @__PURE__ */ jsx74(TitleBarControl, { action: "Close", onClick: onClose }) }),
+      children: /* @__PURE__ */ jsx74("form", { onSubmit: (e3) => void handleSubmit(e3), children: /* @__PURE__ */ jsxs47(WindowBody, { children: [
+        /* @__PURE__ */ jsx74("p", { style: { marginTop: 0 }, children: "Drag to select a square area." }),
+        /* @__PURE__ */ jsx74(
           "div",
           {
             style: {
@@ -38797,14 +39642,14 @@ function AvatarCropModal({
               background: "#000",
               textAlign: "center"
             },
-            children: /* @__PURE__ */ jsx72(
+            children: /* @__PURE__ */ jsx74(
               h2,
               {
                 crop,
                 aspect: 1,
                 onChange: (c3) => setCrop(c3),
                 onComplete: (c3) => setCompleted(c3),
-                children: /* @__PURE__ */ jsx72(
+                children: /* @__PURE__ */ jsx74(
                   "img",
                   {
                     ref: imgRef,
@@ -38822,8 +39667,8 @@ function AvatarCropModal({
           }
         ),
         /* @__PURE__ */ jsxs47(FieldRow, { className: "justify-end", style: { marginTop: 12 }, children: [
-          /* @__PURE__ */ jsx72(Button, { type: "submit", isDefault: true, accessKey: "k", loading: busy, children: "OK" }),
-          /* @__PURE__ */ jsx72(Button, { type: "button", accessKey: "a", disabled: busy, onClick: onClose, children: "Cancel" })
+          /* @__PURE__ */ jsx74(Button, { type: "submit", isDefault: true, accessKey: "k", loading: busy, children: "OK" }),
+          /* @__PURE__ */ jsx74(Button, { type: "button", accessKey: "a", disabled: busy, onClick: onClose, children: "Cancel" })
         ] })
       ] }) })
     }
@@ -38831,8 +39676,8 @@ function AvatarCropModal({
 }
 
 // src/admin/components/MyAccount/LinkFormModal.tsx
-import { useId as useId13, useState as useState31 } from "react";
-import { jsx as jsx73, jsxs as jsxs48 } from "react/jsx-runtime";
+import { useId as useId13, useState as useState33 } from "react";
+import { jsx as jsx75, jsxs as jsxs48 } from "react/jsx-runtime";
 function LinkFormModal({
   mode,
   initial,
@@ -38842,8 +39687,8 @@ function LinkFormModal({
 }) {
   const nameId = useId13();
   const urlId = useId13();
-  const [name, setName] = useState31(initial?.name ?? "");
-  const [url, setUrl] = useState31(initial?.url ?? "");
+  const [name, setName] = useState33(initial?.name ?? "");
+  const [url, setUrl] = useState33(initial?.url ?? "");
   const handleSubmit = (event) => {
     event.preventDefault();
     const nextName = name.trim();
@@ -38864,16 +39709,16 @@ function LinkFormModal({
     }
     onSave({ id: initial?.id, name: nextName, url: nextUrl });
   };
-  return /* @__PURE__ */ jsx73(
+  return /* @__PURE__ */ jsx75(
     PaneWindowShell,
     {
       className: "link-form-dialog",
       width: 360,
       title: mode === "add" ? "Add Link" : "Edit Link",
       titleIcon: "external-link",
-      titleBarControls: /* @__PURE__ */ jsx73(TitleBarControls, { children: /* @__PURE__ */ jsx73(TitleBarControl, { action: "Close", onClick: onClose }) }),
-      children: /* @__PURE__ */ jsx73("form", { onSubmit: handleSubmit, noValidate: true, children: /* @__PURE__ */ jsxs48(WindowBody, { children: [
-        /* @__PURE__ */ jsx73(FieldRow, { children: /* @__PURE__ */ jsx73(
+      titleBarControls: /* @__PURE__ */ jsx75(TitleBarControls, { children: /* @__PURE__ */ jsx75(TitleBarControl, { action: "Close", onClick: onClose }) }),
+      children: /* @__PURE__ */ jsx75("form", { onSubmit: handleSubmit, noValidate: true, children: /* @__PURE__ */ jsxs48(WindowBody, { children: [
+        /* @__PURE__ */ jsx75(FieldRow, { children: /* @__PURE__ */ jsx75(
           TextBox,
           {
             id: nameId,
@@ -38884,7 +39729,7 @@ function LinkFormModal({
             autoFocus: true
           }
         ) }),
-        /* @__PURE__ */ jsx73(FieldRow, { children: /* @__PURE__ */ jsx73(
+        /* @__PURE__ */ jsx75(FieldRow, { children: /* @__PURE__ */ jsx75(
           TextBox,
           {
             id: urlId,
@@ -38895,8 +39740,8 @@ function LinkFormModal({
           }
         ) }),
         /* @__PURE__ */ jsxs48(FieldRow, { className: "justify-end", style: { marginTop: 12 }, children: [
-          /* @__PURE__ */ jsx73(Button, { type: "submit", isDefault: true, accessKey: "k", children: "OK" }),
-          /* @__PURE__ */ jsx73(Button, { type: "button", accessKey: "a", onClick: onClose, children: "Cancel" })
+          /* @__PURE__ */ jsx75(Button, { type: "submit", isDefault: true, accessKey: "k", children: "OK" }),
+          /* @__PURE__ */ jsx75(Button, { type: "button", accessKey: "a", onClick: onClose, children: "Cancel" })
         ] })
       ] }) })
     }
@@ -38904,7 +39749,7 @@ function LinkFormModal({
 }
 
 // src/admin/components/MyAccount/MyAccountWindow.tsx
-import { Fragment as Fragment23, jsx as jsx74, jsxs as jsxs49 } from "react/jsx-runtime";
+import { Fragment as Fragment24, jsx as jsx76, jsxs as jsxs49 } from "react/jsx-runtime";
 var EMAIL_PATTERN2 = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 function MyAccountWindow({
   api,
@@ -38919,31 +39764,31 @@ function MyAccountWindow({
   onSaved,
   className
 }) {
-  const [tab, setTab] = useState32("personal");
-  const [loading, setLoading] = useState32(true);
-  const [saving, setSaving] = useState32(false);
-  const [alert, setAlert] = useState32(null);
-  const [email, setEmail] = useState32("");
-  const [displayName, setDisplayName] = useState32("");
-  const [telephone, setTelephone] = useState32("");
-  const [address, setAddress] = useState32("");
-  const [zip, setZip] = useState32("");
-  const [city, setCity] = useState32("");
-  const [country, setCountry] = useState32("");
-  const [bio, setBio] = useState32("");
-  const [avatarType, setAvatarType] = useState32("default");
-  const [serverAvatarUrl, setServerAvatarUrl] = useState32(null);
-  const [links, setLinks] = useState32([]);
-  const [selectedLinkIndex, setSelectedLinkIndex] = useState32(null);
-  const [fileName, setFileName] = useState32("");
-  const [tempImageUrl, setTempImageUrl] = useState32(null);
-  const [cropOpen, setCropOpen] = useState32(false);
-  const [pendingJpeg, setPendingJpeg] = useState32(null);
-  const [pendingPreviewUrl, setPendingPreviewUrl] = useState32(null);
-  const [currentPassword, setCurrentPassword] = useState32("");
-  const [password, setPassword] = useState32("");
-  const [confirmPassword, setConfirmPassword] = useState32("");
-  const [linkForm, setLinkForm] = useState32(null);
+  const [tab, setTab] = useState34("personal");
+  const [loading, setLoading] = useState34(true);
+  const [saving, setSaving] = useState34(false);
+  const [alert, setAlert] = useState34(null);
+  const [email, setEmail] = useState34("");
+  const [displayName, setDisplayName] = useState34("");
+  const [telephone, setTelephone] = useState34("");
+  const [address, setAddress] = useState34("");
+  const [zip, setZip] = useState34("");
+  const [city, setCity] = useState34("");
+  const [country, setCountry] = useState34("");
+  const [bio, setBio] = useState34("");
+  const [avatarType, setAvatarType] = useState34("default");
+  const [serverAvatarUrl, setServerAvatarUrl] = useState34(null);
+  const [links, setLinks] = useState34([]);
+  const [selectedLinkIndex, setSelectedLinkIndex] = useState34(null);
+  const [fileName, setFileName] = useState34("");
+  const [tempImageUrl, setTempImageUrl] = useState34(null);
+  const [cropOpen, setCropOpen] = useState34(false);
+  const [pendingJpeg, setPendingJpeg] = useState34(null);
+  const [pendingPreviewUrl, setPendingPreviewUrl] = useState34(null);
+  const [currentPassword, setCurrentPassword] = useState34("");
+  const [password, setPassword] = useState34("");
+  const [confirmPassword, setConfirmPassword] = useState34("");
+  const [linkForm, setLinkForm] = useState34(null);
   const ids = {
     name: useId14(),
     email: useId14(),
@@ -38960,7 +39805,7 @@ function MyAccountWindow({
     pw: useId14(),
     conf: useId14()
   };
-  useEffect31(() => {
+  useEffect32(() => {
     let cancelled = false;
     (async () => {
       setLoading(true);
@@ -38992,7 +39837,7 @@ function MyAccountWindow({
       cancelled = true;
     };
   }, [api, errorSoundUrl]);
-  useEffect31(() => {
+  useEffect32(() => {
     return () => {
       if (tempImageUrl) {
         URL.revokeObjectURL(tempImageUrl);
@@ -39141,8 +39986,8 @@ function MyAccountWindow({
       setSaving(false);
     }
   };
-  return /* @__PURE__ */ jsxs49(Fragment23, { children: [
-    /* @__PURE__ */ jsx74(
+  return /* @__PURE__ */ jsxs49(Fragment24, { children: [
+    /* @__PURE__ */ jsx76(
       PaneWindowShell,
       {
         className: cn("my-account-window", className),
@@ -39152,12 +39997,12 @@ function MyAccountWindow({
         inactive,
         onMouseDown: onActivate,
         titleBarControls: /* @__PURE__ */ jsxs49(TitleBarControls, { children: [
-          /* @__PURE__ */ jsx74(TitleBarControl, { action: "Minimize", onClick: onMinimize }),
-          /* @__PURE__ */ jsx74(TitleBarControl, { action: "Close", onClick: onClose })
+          /* @__PURE__ */ jsx76(TitleBarControl, { action: "Minimize", onClick: onMinimize }),
+          /* @__PURE__ */ jsx76(TitleBarControl, { action: "Close", onClick: onClose })
         ] }),
         children: /* @__PURE__ */ jsxs49("form", { onSubmit: (e3) => void handleOk(e3), children: [
           /* @__PURE__ */ jsxs49(TabList, { children: [
-            /* @__PURE__ */ jsx74(
+            /* @__PURE__ */ jsx76(
               Tab,
               {
                 selected: tab === "personal",
@@ -39169,7 +40014,7 @@ function MyAccountWindow({
                 children: "Personal data"
               }
             ),
-            /* @__PURE__ */ jsx74(
+            /* @__PURE__ */ jsx76(
               Tab,
               {
                 selected: tab === "security",
@@ -39182,10 +40027,10 @@ function MyAccountWindow({
               }
             )
           ] }),
-          /* @__PURE__ */ jsx74(TabPanel, { children: /* @__PURE__ */ jsxs49(WindowBody, { children: [
-            loading ? /* @__PURE__ */ jsx74("p", { style: { margin: 0 }, children: "Loading\u2026" }) : tab === "personal" ? /* @__PURE__ */ jsxs49(Fragment23, { children: [
-              /* @__PURE__ */ jsx74(GroupBox, { legend: "Avatar", children: /* @__PURE__ */ jsxs49(FieldRow, { style: { alignItems: "flex-start" }, children: [
-                /* @__PURE__ */ jsx74(
+          /* @__PURE__ */ jsx76(TabPanel, { children: /* @__PURE__ */ jsxs49(WindowBody, { children: [
+            loading ? /* @__PURE__ */ jsx76("p", { style: { margin: 0 }, children: "Loading\u2026" }) : tab === "personal" ? /* @__PURE__ */ jsxs49(Fragment24, { children: [
+              /* @__PURE__ */ jsx76(GroupBox, { legend: "Avatar", children: /* @__PURE__ */ jsxs49(FieldRow, { style: { alignItems: "flex-start" }, children: [
+                /* @__PURE__ */ jsx76(
                   "img",
                   {
                     src: previewUrl,
@@ -39203,7 +40048,7 @@ function MyAccountWindow({
                   }
                 ),
                 /* @__PURE__ */ jsxs49("div", { className: "stack", style: { gap: 4, flex: "1 1 auto" }, children: [
-                  /* @__PURE__ */ jsx74(
+                  /* @__PURE__ */ jsx76(
                     Radio,
                     {
                       id: ids.avDefault,
@@ -39213,7 +40058,7 @@ function MyAccountWindow({
                       onChange: () => setAvatarType("default")
                     }
                   ),
-                  /* @__PURE__ */ jsx74(
+                  /* @__PURE__ */ jsx76(
                     Radio,
                     {
                       id: ids.avGravatar,
@@ -39223,7 +40068,7 @@ function MyAccountWindow({
                       onChange: () => setAvatarType("gravatar")
                     }
                   ),
-                  /* @__PURE__ */ jsx74(
+                  /* @__PURE__ */ jsx76(
                     Radio,
                     {
                       id: ids.avUpload,
@@ -39233,7 +40078,7 @@ function MyAccountWindow({
                       onChange: () => setAvatarType("upload")
                     }
                   ),
-                  avatarType === "upload" ? /* @__PURE__ */ jsx74(
+                  avatarType === "upload" ? /* @__PURE__ */ jsx76(
                     FileInput,
                     {
                       value: fileName,
@@ -39244,14 +40089,14 @@ function MyAccountWindow({
                   ) : null
                 ] })
               ] }) }),
-              /* @__PURE__ */ jsx74(GroupBox, { legend: "Personal information", style: { marginTop: 12 }, children: /* @__PURE__ */ jsxs49(FieldRow, { style: { alignItems: "flex-start", gap: 12 }, children: [
+              /* @__PURE__ */ jsx76(GroupBox, { legend: "Personal information", style: { marginTop: 12 }, children: /* @__PURE__ */ jsxs49(FieldRow, { style: { alignItems: "flex-start", gap: 12 }, children: [
                 /* @__PURE__ */ jsxs49(
                   "div",
                   {
                     className: "stack my-account-fields",
                     style: { flex: "1 1 50%", minWidth: 0, gap: 8 },
                     children: [
-                      /* @__PURE__ */ jsx74(
+                      /* @__PURE__ */ jsx76(
                         TextBox,
                         {
                           id: ids.name,
@@ -39261,7 +40106,7 @@ function MyAccountWindow({
                           disabled: saving
                         }
                       ),
-                      /* @__PURE__ */ jsx74(
+                      /* @__PURE__ */ jsx76(
                         TextBox,
                         {
                           id: ids.email,
@@ -39272,7 +40117,7 @@ function MyAccountWindow({
                           disabled: saving
                         }
                       ),
-                      /* @__PURE__ */ jsx74(
+                      /* @__PURE__ */ jsx76(
                         TextBox,
                         {
                           id: ids.tel,
@@ -39282,7 +40127,7 @@ function MyAccountWindow({
                           disabled: saving
                         }
                       ),
-                      /* @__PURE__ */ jsx74(
+                      /* @__PURE__ */ jsx76(
                         TextBox,
                         {
                           id: ids.address,
@@ -39292,7 +40137,7 @@ function MyAccountWindow({
                           disabled: saving
                         }
                       ),
-                      /* @__PURE__ */ jsx74(
+                      /* @__PURE__ */ jsx76(
                         TextBox,
                         {
                           id: ids.zip,
@@ -39302,7 +40147,7 @@ function MyAccountWindow({
                           disabled: saving
                         }
                       ),
-                      /* @__PURE__ */ jsx74(
+                      /* @__PURE__ */ jsx76(
                         TextBox,
                         {
                           id: ids.city,
@@ -39312,7 +40157,7 @@ function MyAccountWindow({
                           disabled: saving
                         }
                       ),
-                      /* @__PURE__ */ jsx74(
+                      /* @__PURE__ */ jsx76(
                         TextBox,
                         {
                           id: ids.country,
@@ -39326,7 +40171,7 @@ function MyAccountWindow({
                   }
                 ),
                 /* @__PURE__ */ jsxs49("div", { className: "stack", style: { flex: "1 1 50%", gap: 8 }, children: [
-                  /* @__PURE__ */ jsx74(
+                  /* @__PURE__ */ jsx76(
                     TextArea,
                     {
                       id: ids.bio,
@@ -39339,9 +40184,9 @@ function MyAccountWindow({
                     }
                   ),
                   /* @__PURE__ */ jsxs49("div", { children: [
-                    /* @__PURE__ */ jsx74("p", { style: { margin: "0 0 4px" }, children: "Links" }),
+                    /* @__PURE__ */ jsx76("p", { style: { margin: "0 0 4px" }, children: "Links" }),
                     /* @__PURE__ */ jsxs49(FieldRow, { style: { alignItems: "stretch" }, children: [
-                      /* @__PURE__ */ jsx74(
+                      /* @__PURE__ */ jsx76(
                         SunkenPanel,
                         {
                           scrollable: true,
@@ -39351,7 +40196,7 @@ function MyAccountWindow({
                             height: 100,
                             boxSizing: "border-box"
                           },
-                          children: links.length === 0 ? /* @__PURE__ */ jsx74("p", { style: { margin: 8 }, children: "No links." }) : /* @__PURE__ */ jsx74(Table, { "aria-label": "Links", children: /* @__PURE__ */ jsx74("tbody", { children: links.map((link, index) => /* @__PURE__ */ jsx74(
+                          children: links.length === 0 ? /* @__PURE__ */ jsx76("p", { style: { margin: 8 }, children: "No links." }) : /* @__PURE__ */ jsx76(Table, { "aria-label": "Links", children: /* @__PURE__ */ jsx76("tbody", { children: links.map((link, index) => /* @__PURE__ */ jsx76(
                             TableRow,
                             {
                               highlighted: selectedLinkIndex === index,
@@ -39362,7 +40207,7 @@ function MyAccountWindow({
                                 index,
                                 initial: link
                               }),
-                              children: /* @__PURE__ */ jsx74("td", { children: link.name })
+                              children: /* @__PURE__ */ jsx76("td", { children: link.name })
                             },
                             `${link.name}-${index}`
                           )) }) })
@@ -39374,7 +40219,7 @@ function MyAccountWindow({
                           className: "stack",
                           style: { flex: "0 0 auto", width: "5.5em", gap: 8 },
                           children: [
-                            /* @__PURE__ */ jsx74(
+                            /* @__PURE__ */ jsx76(
                               Button,
                               {
                                 type: "button",
@@ -39384,7 +40229,7 @@ function MyAccountWindow({
                                 children: "Add"
                               }
                             ),
-                            /* @__PURE__ */ jsx74(
+                            /* @__PURE__ */ jsx76(
                               Button,
                               {
                                 type: "button",
@@ -39403,7 +40248,7 @@ function MyAccountWindow({
                                 children: "Edit"
                               }
                             ),
-                            /* @__PURE__ */ jsx74(
+                            /* @__PURE__ */ jsx76(
                               Button,
                               {
                                 type: "button",
@@ -39434,7 +40279,7 @@ function MyAccountWindow({
                 className: "stack my-account-security-fields",
                 style: { gap: 8, maxWidth: 360, width: "100%" },
                 children: [
-                  /* @__PURE__ */ jsx74(
+                  /* @__PURE__ */ jsx76(
                     TextBox,
                     {
                       id: ids.cur,
@@ -39446,7 +40291,7 @@ function MyAccountWindow({
                       autoFocus: true
                     }
                   ),
-                  /* @__PURE__ */ jsx74(
+                  /* @__PURE__ */ jsx76(
                     TextBox,
                     {
                       id: ids.pw,
@@ -39457,7 +40302,7 @@ function MyAccountWindow({
                       disabled: saving
                     }
                   ),
-                  /* @__PURE__ */ jsx74(
+                  /* @__PURE__ */ jsx76(
                     TextBox,
                     {
                       id: ids.conf,
@@ -39472,14 +40317,14 @@ function MyAccountWindow({
               }
             ),
             /* @__PURE__ */ jsxs49(FieldRow, { className: "justify-end", style: { marginTop: 16 }, children: [
-              /* @__PURE__ */ jsx74(Button, { type: "submit", isDefault: true, accessKey: "k", loading: saving, disabled: loading, children: "OK" }),
-              /* @__PURE__ */ jsx74(Button, { type: "button", accessKey: "a", disabled: saving, onClick: onClose, children: "Cancel" })
+              /* @__PURE__ */ jsx76(Button, { type: "submit", isDefault: true, accessKey: "k", loading: saving, disabled: loading, children: "OK" }),
+              /* @__PURE__ */ jsx76(Button, { type: "button", accessKey: "a", disabled: saving, onClick: onClose, children: "Cancel" })
             ] })
           ] }) })
         ] })
       }
     ),
-    linkForm ? /* @__PURE__ */ jsx74(DesktopModal, { dingSoundUrl, children: /* @__PURE__ */ jsx74(
+    linkForm ? /* @__PURE__ */ jsx76(DesktopModal, { dingSoundUrl, children: /* @__PURE__ */ jsx76(
       LinkFormModal,
       {
         mode: linkForm.mode,
@@ -39498,7 +40343,7 @@ function MyAccountWindow({
         }
       }
     ) }) : null,
-    cropOpen && tempImageUrl ? /* @__PURE__ */ jsx74(DesktopModal, { dingSoundUrl, children: /* @__PURE__ */ jsx74(
+    cropOpen && tempImageUrl ? /* @__PURE__ */ jsx76(DesktopModal, { dingSoundUrl, children: /* @__PURE__ */ jsx76(
       AvatarCropModal,
       {
         imageUrl: tempImageUrl,
@@ -39513,7 +40358,7 @@ function MyAccountWindow({
         onConfirm: handleCropConfirm
       }
     ) }) : null,
-    alert ? /* @__PURE__ */ jsx74(DesktopModal, { layer: "alert", dingSoundUrl, children: /* @__PURE__ */ jsx74(
+    alert ? /* @__PURE__ */ jsx76(DesktopModal, { layer: "alert", dingSoundUrl, children: /* @__PURE__ */ jsx76(
       MessageDialog,
       {
         type: "error",
@@ -39526,8 +40371,8 @@ function MyAccountWindow({
 }
 
 // src/admin/pages/LoginPage.tsx
-import { useEffect as useEffect32, useLayoutEffect as useLayoutEffect12, useRef as useRef17, useState as useState33 } from "react";
-import { jsx as jsx75, jsxs as jsxs50 } from "react/jsx-runtime";
+import { useEffect as useEffect33, useLayoutEffect as useLayoutEffect13, useRef as useRef19, useState as useState35 } from "react";
+import { jsx as jsx77, jsxs as jsxs50 } from "react/jsx-runtime";
 function normalizeError(error) {
   if (typeof error === "string") {
     const trimmed = error.trim();
@@ -39551,20 +40396,20 @@ function LoginPage({
   errorSoundUrl,
   dingSoundUrl
 }) {
-  const dashboardRef = useRef17(null);
-  const modalRootRef = useRef17(null);
-  const soundedFor = useRef17(null);
+  const dashboardRef = useRef19(null);
+  const modalRootRef = useRef19(null);
+  const soundedFor = useRef19(null);
   const message = normalizeError(error);
-  const [dismissed, setDismissed] = useState33(false);
-  const [boundsEl, setBoundsEl] = useState33(null);
+  const [dismissed, setDismissed] = useState35(false);
+  const [boundsEl, setBoundsEl] = useState35(null);
   const showAlert = Boolean(message && !dismissed);
-  useLayoutEffect12(() => {
+  useLayoutEffect13(() => {
     setBoundsEl(dashboardRef.current);
   }, []);
-  useEffect32(() => {
+  useEffect33(() => {
     setDismissed(false);
   }, [message]);
-  useEffect32(() => {
+  useEffect33(() => {
     if (!message || dismissed) {
       if (!message) {
         soundedFor.current = null;
@@ -39579,7 +40424,7 @@ function LoginPage({
   }, [message, dismissed, errorSoundUrl]);
   return /* @__PURE__ */ jsxs50("div", { ref: dashboardRef, className: "dashboard login-desktop", children: [
     /* @__PURE__ */ jsxs50("div", { className: "login-host", children: [
-      /* @__PURE__ */ jsx75(
+      /* @__PURE__ */ jsx77(
         LoginForm,
         {
           action,
@@ -39589,7 +40434,7 @@ function LoginPage({
           bannerUrl
         }
       ),
-      showAlert ? /* @__PURE__ */ jsx75(
+      showAlert ? /* @__PURE__ */ jsx77(
         "div",
         {
           className: "modal-blocker",
@@ -39605,7 +40450,7 @@ function LoginPage({
         }
       ) : null
     ] }),
-    showAlert ? /* @__PURE__ */ jsx75("div", { className: "desktop-modal-layer is-alert", children: /* @__PURE__ */ jsx75(FloatingModal, { boundsEl, rootRef: modalRootRef, children: /* @__PURE__ */ jsx75(
+    showAlert ? /* @__PURE__ */ jsx77("div", { className: "desktop-modal-layer is-alert", children: /* @__PURE__ */ jsx77(FloatingModal, { boundsEl, rootRef: modalRootRef, children: /* @__PURE__ */ jsx77(
       MessageDialog,
       {
         type: "error",
@@ -39619,12 +40464,12 @@ function LoginPage({
 
 // src/admin/pages/AdminDesktop.tsx
 import {
-  useCallback as useCallback12,
-  useEffect as useEffect38,
-  useLayoutEffect as useLayoutEffect14,
+  useCallback as useCallback13,
+  useEffect as useEffect39,
+  useLayoutEffect as useLayoutEffect15,
   useMemo as useMemo15,
-  useRef as useRef22,
-  useState as useState36
+  useRef as useRef24,
+  useState as useState38
 } from "react";
 
 // src/admin/lib/siteIcon.ts
@@ -39705,8 +40550,8 @@ function parseDocumentEditorWindowId(id) {
 
 // src/admin/shell/DesktopWindow.tsx
 import {
-  useEffect as useEffect33,
-  useRef as useRef18
+  useEffect as useEffect34,
+  useRef as useRef20
 } from "react";
 
 // src/admin/shell/resize.ts
@@ -39783,7 +40628,7 @@ function computeResizeBounds(dashboard, edge, start, pointer, minWidth = SHELL_M
 }
 
 // src/admin/shell/DesktopWindow.tsx
-import { jsx as jsx76, jsxs as jsxs51 } from "react/jsx-runtime";
+import { jsx as jsx78, jsxs as jsxs51 } from "react/jsx-runtime";
 function DesktopWindow({
   windowId,
   left,
@@ -39804,26 +40649,26 @@ function DesktopWindow({
   onPointerDown: onPointerDown2,
   ...rest
 }) {
-  const rootRef = useRef18(null);
-  const dragRef = useRef18(null);
-  const resizeRef = useRef18(null);
-  const onPositionChangeRef = useRef18(onPositionChange);
-  const onBoundsChangeRef = useRef18(onBoundsChange);
-  const dragDisabledRef = useRef18(dragDisabled);
-  const maximizedRef = useRef18(maximized);
-  useEffect33(() => {
+  const rootRef = useRef20(null);
+  const dragRef = useRef20(null);
+  const resizeRef = useRef20(null);
+  const onPositionChangeRef = useRef20(onPositionChange);
+  const onBoundsChangeRef = useRef20(onBoundsChange);
+  const dragDisabledRef = useRef20(dragDisabled);
+  const maximizedRef = useRef20(maximized);
+  useEffect34(() => {
     onPositionChangeRef.current = onPositionChange;
   }, [onPositionChange]);
-  useEffect33(() => {
+  useEffect34(() => {
     onBoundsChangeRef.current = onBoundsChange;
   }, [onBoundsChange]);
-  useEffect33(() => {
+  useEffect34(() => {
     dragDisabledRef.current = dragDisabled;
   }, [dragDisabled]);
-  useEffect33(() => {
+  useEffect34(() => {
     maximizedRef.current = maximized;
   }, [maximized]);
-  useEffect33(() => {
+  useEffect34(() => {
     const onMove = (event) => {
       const node = rootRef.current;
       if (!node) {
@@ -40027,7 +40872,7 @@ function DesktopWindow({
       ...rest,
       children: [
         children,
-        showHandles ? RESIZE_EDGES.map((edge) => /* @__PURE__ */ jsx76(
+        showHandles ? RESIZE_EDGES.map((edge) => /* @__PURE__ */ jsx78(
           "div",
           {
             className: "window-resize-handle",
@@ -40043,8 +40888,8 @@ function DesktopWindow({
 }
 
 // src/admin/shell/TaskbarClock.tsx
-import { useEffect as useEffect34, useState as useState34 } from "react";
-import { jsx as jsx77 } from "react/jsx-runtime";
+import { useEffect as useEffect35, useState as useState36 } from "react";
+import { jsx as jsx79 } from "react/jsx-runtime";
 function formatClock(date) {
   const hours = String(date.getHours()).padStart(2, "0");
   const minutes = String(date.getMinutes()).padStart(2, "0");
@@ -40058,10 +40903,10 @@ function isChromaticCapture() {
 }
 var CHROMATIC_FIXED_CLOCK = "21:30";
 function TaskbarClock() {
-  const [label, setLabel] = useState34(
+  const [label, setLabel] = useState36(
     () => isChromaticCapture() ? CHROMATIC_FIXED_CLOCK : formatClock(/* @__PURE__ */ new Date())
   );
-  useEffect34(() => {
+  useEffect35(() => {
     if (isChromaticCapture()) {
       setLabel(CHROMATIC_FIXED_CLOCK);
       return;
@@ -40071,11 +40916,11 @@ function TaskbarClock() {
     const id = window.setInterval(tick, 1e3);
     return () => window.clearInterval(id);
   }, []);
-  return /* @__PURE__ */ jsx77("div", { className: "sunken-panel clock", "aria-live": "polite", children: label });
+  return /* @__PURE__ */ jsx79("div", { className: "sunken-panel clock", "aria-live": "polite", children: label });
 }
 
 // src/admin/shell/Taskbar.tsx
-import { jsx as jsx78, jsxs as jsxs52 } from "react/jsx-runtime";
+import { jsx as jsx80, jsxs as jsxs52 } from "react/jsx-runtime";
 function taskClassName(win, active, siteTaskGlyphById) {
   const siteGlyph = win.kind === "site" && win.siteId != null ? siteTaskGlyphById?.[win.siteId] ?? "site" : null;
   return cn(
@@ -40103,50 +40948,70 @@ function Taskbar({
   startMenu,
   siteTaskGlyphById,
   siteTaskIconUrlById,
+  onTaskContextMenu,
+  onTaskbarContextMenu,
   className
 }) {
-  return /* @__PURE__ */ jsxs52("div", { id: "toolbar", className: cn("window", className), children: [
-    startMenu,
-    /* @__PURE__ */ jsxs52("div", { className: "window-body", children: [
-      /* @__PURE__ */ jsx78(
-        "button",
-        {
-          type: "button",
-          className: "menu",
-          "aria-expanded": menuExpanded,
-          "aria-controls": "start-menu",
-          "aria-haspopup": "menu",
-          onClick: onMenuClick,
-          children: "Menu"
+  return /* @__PURE__ */ jsxs52(
+    "div",
+    {
+      id: "toolbar",
+      className: cn("window", className),
+      onContextMenu: onTaskbarContextMenu ? (event) => {
+        const target = event.target;
+        if (target.closest("button.menu, button.task, .clock, #start-menu")) {
+          if (target.closest("button.menu")) {
+            event.preventDefault();
+          }
+          return;
         }
-      ),
-      /* @__PURE__ */ jsx78("div", { className: "task-buttons", children: windows.map((win) => {
-        const pressed = win.id === activeId && !win.minimized;
-        const iconUrl = win.kind === "site" && win.siteId != null ? siteTaskIconUrlById?.[win.siteId] : void 0;
-        const style = iconUrl ? { backgroundImage: `url("${iconUrl}")` } : void 0;
-        return /* @__PURE__ */ jsx78(
-          "button",
-          {
-            type: "button",
-            className: taskClassName(win, pressed, siteTaskGlyphById),
-            style,
-            "data-window": win.id,
-            "aria-pressed": pressed,
-            title: win.title,
-            onClick: () => onTaskClick(win.id),
-            children: /* @__PURE__ */ jsx78("span", { className: "task-title", children: win.title })
-          },
-          win.id
-        );
-      }) }),
-      /* @__PURE__ */ jsx78(TaskbarClock, {})
-    ] })
-  ] });
+        onTaskbarContextMenu(event);
+      } : void 0,
+      children: [
+        startMenu,
+        /* @__PURE__ */ jsxs52("div", { className: "window-body", children: [
+          /* @__PURE__ */ jsx80(
+            "button",
+            {
+              type: "button",
+              className: "menu",
+              "aria-expanded": menuExpanded,
+              "aria-controls": "start-menu",
+              "aria-haspopup": "menu",
+              onClick: onMenuClick,
+              children: "Menu"
+            }
+          ),
+          /* @__PURE__ */ jsx80("div", { className: "task-buttons", children: windows.map((win) => {
+            const pressed = win.id === activeId && !win.minimized;
+            const iconUrl = win.kind === "site" && win.siteId != null ? siteTaskIconUrlById?.[win.siteId] : void 0;
+            const style = iconUrl ? { backgroundImage: `url("${iconUrl}")` } : void 0;
+            return /* @__PURE__ */ jsx80(
+              "button",
+              {
+                type: "button",
+                className: taskClassName(win, pressed, siteTaskGlyphById),
+                style,
+                "data-window": win.id,
+                "aria-pressed": pressed,
+                title: win.title,
+                onClick: () => onTaskClick(win.id),
+                onContextMenu: onTaskContextMenu ? (event) => onTaskContextMenu(win.id, event) : void 0,
+                children: /* @__PURE__ */ jsx80("span", { className: "task-title", children: win.title })
+              },
+              win.id
+            );
+          }) }),
+          /* @__PURE__ */ jsx80(TaskbarClock, {})
+        ] })
+      ]
+    }
+  );
 }
 
 // src/admin/shell/StartMenu.tsx
-import { useEffect as useEffect35, useRef as useRef19 } from "react";
-import { jsx as jsx79, jsxs as jsxs53 } from "react/jsx-runtime";
+import { useEffect as useEffect36, useRef as useRef21 } from "react";
+import { jsx as jsx81, jsxs as jsxs53 } from "react/jsx-runtime";
 function StartMenu({
   open,
   onClose,
@@ -40154,8 +41019,8 @@ function StartMenu({
   onOpenMyAccount,
   logoutHref
 }) {
-  const rootRef = useRef19(null);
-  useEffect35(() => {
+  const rootRef = useRef21(null);
+  useEffect36(() => {
     if (!open) {
       return;
     }
@@ -40226,18 +41091,18 @@ function StartMenu({
       id: "start-menu",
       hidden: !open,
       children: [
-        /* @__PURE__ */ jsx79("div", { className: "start-menu-banner", "aria-hidden": "true", children: /* @__PURE__ */ jsx79("span", { children: "WebHemi 1.0" }) }),
+        /* @__PURE__ */ jsx81("div", { className: "start-menu-banner", "aria-hidden": "true", children: /* @__PURE__ */ jsx81("span", { children: "WebHemi 1.0" }) }),
         /* @__PURE__ */ jsxs53("ul", { className: "start-menu-list", role: "menu", "aria-label": "Menu", children: [
-          items.slice(0, 4).map((item) => /* @__PURE__ */ jsx79("li", { role: "none", children: /* @__PURE__ */ jsx79(StartMenuItem, { item }) }, item.id)),
-          /* @__PURE__ */ jsx79("li", { className: "separator", role: "separator" }),
-          items.slice(4).map((item) => /* @__PURE__ */ jsx79("li", { role: "none", children: /* @__PURE__ */ jsx79(StartMenuItem, { item }) }, item.id))
+          items.slice(0, 4).map((item) => /* @__PURE__ */ jsx81("li", { role: "none", children: /* @__PURE__ */ jsx81(StartMenuItem, { item }) }, item.id)),
+          /* @__PURE__ */ jsx81("li", { className: "separator", role: "separator" }),
+          items.slice(4).map((item) => /* @__PURE__ */ jsx81("li", { role: "none", children: /* @__PURE__ */ jsx81(StartMenuItem, { item }) }, item.id))
         ] })
       ]
     }
   );
 }
 function StartMenuItem({ item }) {
-  return /* @__PURE__ */ jsx79(
+  return /* @__PURE__ */ jsx81(
     "button",
     {
       type: "button",
@@ -40702,39 +41567,40 @@ function savePersistedDesktopIcons(state, storageKey = DESKTOP_ICONS_STORAGE_KEY
 
 // src/admin/shell/DesktopIcon.tsx
 import {
-  useEffect as useEffect36,
-  useRef as useRef20
+  useEffect as useEffect37,
+  useRef as useRef22
 } from "react";
-import { jsx as jsx80 } from "react/jsx-runtime";
+import { jsx as jsx82 } from "react/jsx-runtime";
 function DesktopIcon({
   left,
   top,
   onPositionChange,
   onIconDragEnd,
   onOpen,
+  onContextMenu,
   className,
   linkProps,
   onPointerDown: onPointerDown2,
   ...rest
 }) {
-  const rootRef = useRef20(null);
-  const dragRef = useRef20(null);
-  const didDragRef = useRef20(false);
-  const onPositionChangeRef = useRef20(onPositionChange);
-  const onIconDragEndRef = useRef20(onIconDragEnd);
-  const leftRef = useRef20(left);
-  const topRef = useRef20(top);
-  useEffect36(() => {
+  const rootRef = useRef22(null);
+  const dragRef = useRef22(null);
+  const didDragRef = useRef22(false);
+  const onPositionChangeRef = useRef22(onPositionChange);
+  const onIconDragEndRef = useRef22(onIconDragEnd);
+  const leftRef = useRef22(left);
+  const topRef = useRef22(top);
+  useEffect37(() => {
     onPositionChangeRef.current = onPositionChange;
   }, [onPositionChange]);
-  useEffect36(() => {
+  useEffect37(() => {
     onIconDragEndRef.current = onIconDragEnd;
   }, [onIconDragEnd]);
-  useEffect36(() => {
+  useEffect37(() => {
     leftRef.current = left;
     topRef.current = top;
   }, [left, top]);
-  useEffect36(() => {
+  useEffect37(() => {
     const onMove = (event) => {
       const session = dragRef.current;
       const node = rootRef.current;
@@ -40831,7 +41697,7 @@ function DesktopIcon({
     }
     onOpen?.();
   };
-  return /* @__PURE__ */ jsx80(
+  return /* @__PURE__ */ jsx82(
     SystemIcon,
     {
       ...rest,
@@ -40852,6 +41718,7 @@ function DesktopIcon({
       onOpen: handleOpen,
       onPointerDown: handlePointerDown,
       onDragStart: handleDragStart,
+      onContextMenu,
       style: { left, top }
     }
   );
@@ -40859,14 +41726,14 @@ function DesktopIcon({
 
 // src/admin/shell/DesktopIconLayer.tsx
 import {
-  useCallback as useCallback11,
-  useEffect as useEffect37,
-  useLayoutEffect as useLayoutEffect13,
+  useCallback as useCallback12,
+  useEffect as useEffect38,
+  useLayoutEffect as useLayoutEffect14,
   useMemo as useMemo14,
-  useRef as useRef21,
-  useState as useState35
+  useRef as useRef23,
+  useState as useState37
 } from "react";
-import { jsx as jsx81 } from "react/jsx-runtime";
+import { jsx as jsx83 } from "react/jsx-runtime";
 var PERSIST_DEBOUNCE_MS = 200;
 function layoutIconPositions(siteIds, preferred, workWidth, workHeight) {
   const next = {};
@@ -40894,20 +41761,21 @@ function DesktopIconLayer({
   sites,
   apiBaseUrl,
   windowsPersistenceKey,
-  onOpenSite
+  onOpenSite,
+  onSiteContextMenu
 }) {
   const storageKey = iconsStorageKeyFromWindowsKey(windowsPersistenceKey);
-  const persistedRef = useRef21(
+  const persistedRef = useRef23(
     storageKey ? loadPersistedDesktopIcons(storageKey) : null
   );
-  const listRef = useRef21(null);
-  const [positions, setPositions] = useState35({});
+  const listRef = useRef23(null);
+  const [positions, setPositions] = useState37({});
   const siteIds = useMemo14(
     () => sites.map((site) => siteDesktopIconId(site.id)),
     [sites]
   );
   const siteIdsKey = siteIds.join(",");
-  const relayout = useCallback11(
+  const relayout = useCallback12(
     (preferred) => {
       const dashboard = listRef.current?.closest(".dashboard");
       if (!(dashboard instanceof HTMLElement)) {
@@ -40918,7 +41786,7 @@ function DesktopIconLayer({
     },
     [siteIds]
   );
-  useLayoutEffect13(() => {
+  useLayoutEffect14(() => {
     const saved = persistedRef.current?.icons ?? {};
     const preferred = { ...saved };
     for (const id of siteIds) {
@@ -40928,7 +41796,7 @@ function DesktopIconLayer({
     }
     relayout(preferred);
   }, [siteIdsKey, relayout]);
-  useEffect37(() => {
+  useEffect38(() => {
     if (!storageKey) {
       return;
     }
@@ -40946,10 +41814,10 @@ function DesktopIconLayer({
     }, PERSIST_DEBOUNCE_MS);
     return () => window.clearTimeout(timer);
   }, [positions, siteIds, storageKey]);
-  const moveIcon = useCallback11((id, left, top) => {
+  const moveIcon = useCallback12((id, left, top) => {
     setPositions((prev) => ({ ...prev, [id]: { left, top } }));
   }, []);
-  const endIconDrag = useCallback11(
+  const endIconDrag = useCallback12(
     (id, left, top) => {
       const dashboard = listRef.current?.closest(".dashboard");
       if (!(dashboard instanceof HTMLElement)) {
@@ -40973,7 +41841,7 @@ function DesktopIconLayer({
     },
     [positions]
   );
-  return /* @__PURE__ */ jsx81("div", { ref: listRef, className: "icon-list", children: sites.map((site) => {
+  return /* @__PURE__ */ jsx83("div", { ref: listRef, className: "icon-list", children: sites.map((site) => {
     const id = siteDesktopIconId(site.id);
     const point = positions[id];
     if (!point) {
@@ -40985,7 +41853,7 @@ function DesktopIconLayer({
       site.faviconMediaId,
       apiBaseUrl
     );
-    return /* @__PURE__ */ jsx81(
+    return /* @__PURE__ */ jsx83(
       DesktopIcon,
       {
         id,
@@ -40997,7 +41865,8 @@ function DesktopIconLayer({
         top: point.top,
         onPositionChange: (left, top) => moveIcon(id, left, top),
         onIconDragEnd: (left, top) => endIconDrag(id, left, top),
-        onOpen: () => onOpenSite(site)
+        onOpen: () => onOpenSite(site),
+        onContextMenu: onSiteContextMenu ? (event) => onSiteContextMenu(site, event) : void 0
       },
       site.id
     );
@@ -41005,7 +41874,7 @@ function DesktopIconLayer({
 }
 
 // src/admin/pages/AdminDesktop.tsx
-import { jsx as jsx82, jsxs as jsxs54 } from "react/jsx-runtime";
+import { jsx as jsx84, jsxs as jsxs54 } from "react/jsx-runtime";
 var CASCADE_ORIGIN = { left: 48, top: 24 };
 var CASCADE_STEP = 28;
 var PERSIST_DEBOUNCE_MS2 = 200;
@@ -41118,123 +41987,123 @@ function AdminDesktop({
 }) {
   useBlockOsFileWindowNavigation();
   const storageKey = persistenceKey === false ? null : persistenceKey;
-  const persistedRef = useRef22(
+  const persistedRef = useRef24(
     storageKey ? loadPersistedDesktop(storageKey) : null
   );
-  const hydratedRef = useRef22(
+  const hydratedRef = useRef24(
     hydrateDesktopFromPersistence(persistedRef.current, sites)
   );
-  const nextZRef = useRef22(hydratedRef.current.nextZ);
-  const cascadeRef = useRef22(hydratedRef.current.cascade);
-  const dashboardRef = useRef22(null);
-  const [shell, setShell] = useState36(() => ({
+  const nextZRef = useRef24(hydratedRef.current.nextZ);
+  const cascadeRef = useRef24(hydratedRef.current.cascade);
+  const dashboardRef = useRef24(null);
+  const [shell, setShell] = useState38(() => ({
     windows: hydratedRef.current.windows,
     activeId: hydratedRef.current.activeId
   }));
-  const [deepLink] = useState36(() => {
+  const [deepLink] = useState38(() => {
     const search = locationSearch !== void 0 ? locationSearch : typeof window !== "undefined" ? window.location.search : "";
     return parseAdminDeepLink(search);
   });
-  const deepLinkAppliedRef = useRef22(false);
+  const deepLinkAppliedRef = useRef24(false);
   const sitesPreferSelectedId = deepLink?.window === "sites" ? deepLink.id : null;
   const hostsPreferSelectedId = deepLink?.window === "hosts" ? deepLink.id : null;
   const permissionsPreferSelectedId = deepLink?.window === "permissions" ? deepLink.id : null;
   const rolesPreferSelectedId = deepLink?.window === "roles" ? deepLink.id : null;
   const usersPreferSelectedId = deepLink?.window === "users" ? deepLink.id : null;
-  const [startMenuOpen, setStartMenuOpen] = useState36(false);
-  const [desktopSites, setDesktopSites] = useState36(sites);
-  const [sitesRows, setSitesRows] = useState36([]);
-  const [sitesLoading, setSitesLoading] = useState36(false);
-  const [sitesCreating, setSitesCreating] = useState36(false);
-  const [sitesDeleting, setSitesDeleting] = useState36(false);
-  const [sitesError, setSitesError] = useState36(null);
-  const [sitesFormError, setSitesFormError] = useState36(null);
-  const [sitesFieldErrors, setSitesFieldErrors] = useState36({});
-  const [permissionsRows, setPermissionsRows] = useState36([]);
-  const [permissionsLoading, setPermissionsLoading] = useState36(false);
-  const [permissionsCreating, setPermissionsCreating] = useState36(false);
-  const [permissionsDeleting, setPermissionsDeleting] = useState36(false);
-  const [permissionsError, setPermissionsError] = useState36(null);
-  const [permissionsFormError, setPermissionsFormError] = useState36(
+  const [startMenuOpen, setStartMenuOpen] = useState38(false);
+  const [desktopSites, setDesktopSites] = useState38(sites);
+  const [sitesRows, setSitesRows] = useState38([]);
+  const [sitesLoading, setSitesLoading] = useState38(false);
+  const [sitesCreating, setSitesCreating] = useState38(false);
+  const [sitesDeleting, setSitesDeleting] = useState38(false);
+  const [sitesError, setSitesError] = useState38(null);
+  const [sitesFormError, setSitesFormError] = useState38(null);
+  const [sitesFieldErrors, setSitesFieldErrors] = useState38({});
+  const [permissionsRows, setPermissionsRows] = useState38([]);
+  const [permissionsLoading, setPermissionsLoading] = useState38(false);
+  const [permissionsCreating, setPermissionsCreating] = useState38(false);
+  const [permissionsDeleting, setPermissionsDeleting] = useState38(false);
+  const [permissionsError, setPermissionsError] = useState38(null);
+  const [permissionsFormError, setPermissionsFormError] = useState38(
     null
   );
-  const [permissionsFieldErrors, setPermissionsFieldErrors] = useState36({});
-  const [permissionsStatusMessage, setPermissionsStatusMessage] = useState36(null);
-  const [rolesRows, setRolesRows] = useState36([]);
-  const [rolesPermissionOptions, setRolesPermissionOptions] = useState36([]);
-  const [rolesLoading, setRolesLoading] = useState36(false);
-  const [rolesCreating, setRolesCreating] = useState36(false);
-  const [rolesDeleting, setRolesDeleting] = useState36(false);
-  const [rolesError, setRolesError] = useState36(null);
-  const [rolesFormError, setRolesFormError] = useState36(null);
-  const [rolesFieldErrors, setRolesFieldErrors] = useState36({});
-  const [rolesStatusMessage, setRolesStatusMessage] = useState36(
+  const [permissionsFieldErrors, setPermissionsFieldErrors] = useState38({});
+  const [permissionsStatusMessage, setPermissionsStatusMessage] = useState38(null);
+  const [rolesRows, setRolesRows] = useState38([]);
+  const [rolesPermissionOptions, setRolesPermissionOptions] = useState38([]);
+  const [rolesLoading, setRolesLoading] = useState38(false);
+  const [rolesCreating, setRolesCreating] = useState38(false);
+  const [rolesDeleting, setRolesDeleting] = useState38(false);
+  const [rolesError, setRolesError] = useState38(null);
+  const [rolesFormError, setRolesFormError] = useState38(null);
+  const [rolesFieldErrors, setRolesFieldErrors] = useState38({});
+  const [rolesStatusMessage, setRolesStatusMessage] = useState38(
     null
   );
-  const [usersRows, setUsersRows] = useState36([]);
-  const [usersRoleOptions, setUsersRoleOptions] = useState36([]);
-  const [usersSiteOptions, setUsersSiteOptions] = useState36([]);
-  const [usersLoading, setUsersLoading] = useState36(false);
-  const [usersCreating, setUsersCreating] = useState36(false);
-  const [usersDeleting, setUsersDeleting] = useState36(false);
-  const [usersError, setUsersError] = useState36(null);
-  const [usersFormError, setUsersFormError] = useState36(null);
-  const [usersFieldErrors, setUsersFieldErrors] = useState36({});
-  const [usersStatusMessage, setUsersStatusMessage] = useState36(
+  const [usersRows, setUsersRows] = useState38([]);
+  const [usersRoleOptions, setUsersRoleOptions] = useState38([]);
+  const [usersSiteOptions, setUsersSiteOptions] = useState38([]);
+  const [usersLoading, setUsersLoading] = useState38(false);
+  const [usersCreating, setUsersCreating] = useState38(false);
+  const [usersDeleting, setUsersDeleting] = useState38(false);
+  const [usersError, setUsersError] = useState38(null);
+  const [usersFormError, setUsersFormError] = useState38(null);
+  const [usersFieldErrors, setUsersFieldErrors] = useState38({});
+  const [usersStatusMessage, setUsersStatusMessage] = useState38(
     null
   );
-  const [usersSettingPassword, setUsersSettingPassword] = useState36(false);
-  const [usersPasswordFormError, setUsersPasswordFormError] = useState36(null);
-  const [usersPasswordFieldErrors, setUsersPasswordFieldErrors] = useState36({});
-  const [currentUserId, setCurrentUserId] = useState36(null);
-  const [userCapabilities, setUserCapabilities] = useState36(null);
-  const [hostsRows, setHostsRows] = useState36([]);
-  const [hostsLoading, setHostsLoading] = useState36(false);
-  const [hostsCreating, setHostsCreating] = useState36(false);
-  const [hostsDeleting, setHostsDeleting] = useState36(false);
-  const [hostsUnassigning, setHostsUnassigning] = useState36(false);
-  const [hostsAssigning, setHostsAssigning] = useState36(false);
-  const [hostsVerifying, setHostsVerifying] = useState36(false);
-  const [hostsError, setHostsError] = useState36(null);
-  const [hostsFormError, setHostsFormError] = useState36(null);
-  const [hostsFieldErrors, setHostsFieldErrors] = useState36({});
-  const [sitesStatusMessage, setSitesStatusMessage] = useState36(null);
-  const [hostsStatusMessage, setHostsStatusMessage] = useState36(null);
-  const [settings, setSettings] = useState36(null);
-  const [settingsLoading, setSettingsLoading] = useState36(false);
-  const [settingsSaving, setSettingsSaving] = useState36(false);
-  const [settingsError, setSettingsError] = useState36(null);
-  const [settingsStatusMessage, setSettingsStatusMessage] = useState36(
+  const [usersSettingPassword, setUsersSettingPassword] = useState38(false);
+  const [usersPasswordFormError, setUsersPasswordFormError] = useState38(null);
+  const [usersPasswordFieldErrors, setUsersPasswordFieldErrors] = useState38({});
+  const [currentUserId, setCurrentUserId] = useState38(null);
+  const [userCapabilities, setUserCapabilities] = useState38(null);
+  const [hostsRows, setHostsRows] = useState38([]);
+  const [hostsLoading, setHostsLoading] = useState38(false);
+  const [hostsCreating, setHostsCreating] = useState38(false);
+  const [hostsDeleting, setHostsDeleting] = useState38(false);
+  const [hostsUnassigning, setHostsUnassigning] = useState38(false);
+  const [hostsAssigning, setHostsAssigning] = useState38(false);
+  const [hostsVerifying, setHostsVerifying] = useState38(false);
+  const [hostsError, setHostsError] = useState38(null);
+  const [hostsFormError, setHostsFormError] = useState38(null);
+  const [hostsFieldErrors, setHostsFieldErrors] = useState38({});
+  const [sitesStatusMessage, setSitesStatusMessage] = useState38(null);
+  const [hostsStatusMessage, setHostsStatusMessage] = useState38(null);
+  const [settings, setSettings] = useState38(null);
+  const [settingsLoading, setSettingsLoading] = useState38(false);
+  const [settingsSaving, setSettingsSaving] = useState38(false);
+  const [settingsError, setSettingsError] = useState38(null);
+  const [settingsStatusMessage, setSettingsStatusMessage] = useState38(
     null
   );
-  const [siteSettingsById, setSiteSettingsById] = useState36({});
-  const [siteSettingsLoadingId, setSiteSettingsLoadingId] = useState36(
+  const [siteSettingsById, setSiteSettingsById] = useState38({});
+  const [siteSettingsLoadingId, setSiteSettingsLoadingId] = useState38(
     null
   );
-  const [siteSettingsSavingId, setSiteSettingsSavingId] = useState36(
+  const [siteSettingsSavingId, setSiteSettingsSavingId] = useState38(
     null
   );
-  const [siteSettingsError, setSiteSettingsError] = useState36(null);
-  const [siteSettingsStatusMessage, setSiteSettingsStatusMessage] = useState36(null);
-  const [documentsByKey, setDocumentsByKey] = useState36({});
-  const [documentLoadingKey, setDocumentLoadingKey] = useState36(
+  const [siteSettingsError, setSiteSettingsError] = useState38(null);
+  const [siteSettingsStatusMessage, setSiteSettingsStatusMessage] = useState38(null);
+  const [documentsByKey, setDocumentsByKey] = useState38({});
+  const [documentLoadingKey, setDocumentLoadingKey] = useState38(
     null
   );
-  const [documentSavingKey, setDocumentSavingKey] = useState36(
+  const [documentSavingKey, setDocumentSavingKey] = useState38(
     null
   );
-  const [documentError, setDocumentError] = useState36(null);
-  const [documentStatusMessage, setDocumentStatusMessage] = useState36(null);
-  const [explorerForestRefreshBySite, setExplorerForestRefreshBySite] = useState36({});
-  const pendingLoginRedirectRef = useRef22(false);
-  const sitesStatusTimerRef = useRef22(null);
-  const hostsStatusTimerRef = useRef22(null);
-  const permissionsStatusTimerRef = useRef22(
+  const [documentError, setDocumentError] = useState38(null);
+  const [documentStatusMessage, setDocumentStatusMessage] = useState38(null);
+  const [explorerForestRefreshBySite, setExplorerForestRefreshBySite] = useState38({});
+  const pendingLoginRedirectRef = useRef24(false);
+  const sitesStatusTimerRef = useRef24(null);
+  const hostsStatusTimerRef = useRef24(null);
+  const permissionsStatusTimerRef = useRef24(
     null
   );
-  const rolesStatusTimerRef = useRef22(null);
-  const usersStatusTimerRef = useRef22(null);
-  const settingsStatusTimerRef = useRef22(null);
+  const rolesStatusTimerRef = useRef24(null);
+  const usersStatusTimerRef = useRef24(null);
+  const settingsStatusTimerRef = useRef24(null);
   const api = useMemo15(
     () => sitesApi ?? createAdminApiClient({
       csrfToken: apiCsrfToken,
@@ -41257,42 +42126,42 @@ function AdminDesktop({
     editUser: canEditSites,
     deleteUser: canEditSites
   };
-  const clearSitesStatusMessage = useCallback12(() => {
+  const clearSitesStatusMessage = useCallback13(() => {
     if (sitesStatusTimerRef.current != null) {
       clearTimeout(sitesStatusTimerRef.current);
       sitesStatusTimerRef.current = null;
     }
     setSitesStatusMessage(null);
   }, []);
-  const clearHostsStatusMessage = useCallback12(() => {
+  const clearHostsStatusMessage = useCallback13(() => {
     if (hostsStatusTimerRef.current != null) {
       clearTimeout(hostsStatusTimerRef.current);
       hostsStatusTimerRef.current = null;
     }
     setHostsStatusMessage(null);
   }, []);
-  const clearPermissionsStatusMessage = useCallback12(() => {
+  const clearPermissionsStatusMessage = useCallback13(() => {
     if (permissionsStatusTimerRef.current != null) {
       clearTimeout(permissionsStatusTimerRef.current);
       permissionsStatusTimerRef.current = null;
     }
     setPermissionsStatusMessage(null);
   }, []);
-  const clearRolesStatusMessage = useCallback12(() => {
+  const clearRolesStatusMessage = useCallback13(() => {
     if (rolesStatusTimerRef.current != null) {
       clearTimeout(rolesStatusTimerRef.current);
       rolesStatusTimerRef.current = null;
     }
     setRolesStatusMessage(null);
   }, []);
-  const clearUsersStatusMessage = useCallback12(() => {
+  const clearUsersStatusMessage = useCallback13(() => {
     if (usersStatusTimerRef.current != null) {
       clearTimeout(usersStatusTimerRef.current);
       usersStatusTimerRef.current = null;
     }
     setUsersStatusMessage(null);
   }, []);
-  const flashSitesStatus = useCallback12(
+  const flashSitesStatus = useCallback13(
     (message) => {
       clearSitesStatusMessage();
       setSitesStatusMessage(message);
@@ -41303,7 +42172,7 @@ function AdminDesktop({
     },
     [clearSitesStatusMessage]
   );
-  const flashHostsStatus = useCallback12(
+  const flashHostsStatus = useCallback13(
     (message) => {
       clearHostsStatusMessage();
       setHostsStatusMessage(message);
@@ -41314,7 +42183,7 @@ function AdminDesktop({
     },
     [clearHostsStatusMessage]
   );
-  const flashPermissionsStatus = useCallback12(
+  const flashPermissionsStatus = useCallback13(
     (message) => {
       clearPermissionsStatusMessage();
       setPermissionsStatusMessage(message);
@@ -41325,7 +42194,7 @@ function AdminDesktop({
     },
     [clearPermissionsStatusMessage]
   );
-  const flashRolesStatus = useCallback12(
+  const flashRolesStatus = useCallback13(
     (message) => {
       clearRolesStatusMessage();
       setRolesStatusMessage(message);
@@ -41336,7 +42205,7 @@ function AdminDesktop({
     },
     [clearRolesStatusMessage]
   );
-  const flashUsersStatus = useCallback12(
+  const flashUsersStatus = useCallback13(
     (message) => {
       clearUsersStatusMessage();
       setUsersStatusMessage(message);
@@ -41347,14 +42216,14 @@ function AdminDesktop({
     },
     [clearUsersStatusMessage]
   );
-  const clearSettingsStatusMessage = useCallback12(() => {
+  const clearSettingsStatusMessage = useCallback13(() => {
     if (settingsStatusTimerRef.current != null) {
       clearTimeout(settingsStatusTimerRef.current);
       settingsStatusTimerRef.current = null;
     }
     setSettingsStatusMessage(null);
   }, []);
-  const flashSettingsStatus = useCallback12(
+  const flashSettingsStatus = useCallback13(
     (message) => {
       clearSettingsStatusMessage();
       setSettingsStatusMessage(message);
@@ -41365,7 +42234,7 @@ function AdminDesktop({
     },
     [clearSettingsStatusMessage]
   );
-  useEffect38(() => {
+  useEffect39(() => {
     return () => {
       if (sitesStatusTimerRef.current != null) {
         clearTimeout(sitesStatusTimerRef.current);
@@ -41387,11 +42256,11 @@ function AdminDesktop({
       }
     };
   }, []);
-  const noteUnauthorized = useCallback12((setError, message) => {
+  const noteUnauthorized = useCallback13((setError, message) => {
     pendingLoginRedirectRef.current = true;
     setError(message);
   }, []);
-  const handleApiFailure = useCallback12(
+  const handleApiFailure = useCallback13(
     (result, setError) => {
       if (result.ok) {
         return;
@@ -41405,38 +42274,38 @@ function AdminDesktop({
     },
     [noteUnauthorized]
   );
-  const handleAlertClose = useCallback12(() => {
+  const handleAlertClose = useCallback13(() => {
     if (pendingLoginRedirectRef.current) {
       pendingLoginRedirectRef.current = false;
       assignSafeAppPath(loginHref, "/admin/login");
     }
   }, [loginHref]);
-  const dismissSitesAlert = useCallback12(() => {
+  const dismissSitesAlert = useCallback13(() => {
     setSitesError(null);
     handleAlertClose();
   }, [handleAlertClose]);
-  const dismissHostsAlert = useCallback12(() => {
+  const dismissHostsAlert = useCallback13(() => {
     setHostsError(null);
     setHostsFormError(null);
     handleAlertClose();
   }, [handleAlertClose]);
-  const dismissPermissionsAlert = useCallback12(() => {
+  const dismissPermissionsAlert = useCallback13(() => {
     setPermissionsError(null);
     setPermissionsFormError(null);
     handleAlertClose();
   }, [handleAlertClose]);
-  const dismissRolesAlert = useCallback12(() => {
+  const dismissRolesAlert = useCallback13(() => {
     setRolesError(null);
     setRolesFormError(null);
     handleAlertClose();
   }, [handleAlertClose]);
-  const dismissUsersAlert = useCallback12(() => {
+  const dismissUsersAlert = useCallback13(() => {
     setUsersError(null);
     setUsersFormError(null);
     setUsersPasswordFormError(null);
     handleAlertClose();
   }, [handleAlertClose]);
-  const dismissSettingsAlert = useCallback12(() => {
+  const dismissSettingsAlert = useCallback13(() => {
     setSettingsError(null);
     handleAlertClose();
   }, [handleAlertClose]);
@@ -41474,10 +42343,10 @@ function AdminDesktop({
     }
     return map;
   }, [desktopSites, apiBaseUrl]);
-  useEffect38(() => {
+  useEffect39(() => {
     setDesktopSites(sites);
   }, [sites]);
-  useEffect38(() => {
+  useEffect39(() => {
     let cancelled = false;
     (async () => {
       const result = await api.getMe();
@@ -41495,7 +42364,7 @@ function AdminDesktop({
       cancelled = true;
     };
   }, [api]);
-  useEffect38(() => {
+  useEffect39(() => {
     if (!storageKey) {
       return;
     }
@@ -41512,7 +42381,7 @@ function AdminDesktop({
     }, PERSIST_DEBOUNCE_MS2);
     return () => window.clearTimeout(timer);
   }, [shell, storageKey]);
-  useEffect38(() => {
+  useEffect39(() => {
     if (!sitesWindowOpen) {
       return;
     }
@@ -41538,7 +42407,7 @@ function AdminDesktop({
       cancelled = true;
     };
   }, [sitesWindowOpen, api, handleApiFailure, clearSitesStatusMessage]);
-  useEffect38(() => {
+  useEffect39(() => {
     if (!permissionsWindowOpen) {
       return;
     }
@@ -41563,7 +42432,7 @@ function AdminDesktop({
       cancelled = true;
     };
   }, [permissionsWindowOpen, api, handleApiFailure, clearPermissionsStatusMessage]);
-  useEffect38(() => {
+  useEffect39(() => {
     if (!rolesWindowOpen) {
       return;
     }
@@ -41601,7 +42470,7 @@ function AdminDesktop({
       cancelled = true;
     };
   }, [rolesWindowOpen, api, handleApiFailure, clearRolesStatusMessage]);
-  useEffect38(() => {
+  useEffect39(() => {
     if (!usersWindowOpen) {
       return;
     }
@@ -41642,7 +42511,7 @@ function AdminDesktop({
       cancelled = true;
     };
   }, [usersWindowOpen, api, handleApiFailure, clearUsersStatusMessage]);
-  useEffect38(() => {
+  useEffect39(() => {
     if (!hostsWindowOpen && !sitesWindowOpen) {
       return;
     }
@@ -41682,7 +42551,7 @@ function AdminDesktop({
     noteUnauthorized,
     clearHostsStatusMessage
   ]);
-  useEffect38(() => {
+  useEffect39(() => {
     if (!settingsWindowOpen && !hostsWindowOpen && !sitesWindowOpen) {
       return;
     }
@@ -41720,8 +42589,8 @@ function AdminDesktop({
     handleApiFailure,
     clearSettingsStatusMessage
   ]);
-  const closeStartMenu = useCallback12(() => setStartMenuOpen(false), []);
-  const toggleStartMenu = useCallback12(() => {
+  const closeStartMenu = useCallback13(() => setStartMenuOpen(false), []);
+  const toggleStartMenu = useCallback13(() => {
     setStartMenuOpen((open) => !open);
   }, []);
   const allocatePlacement = () => {
@@ -41805,6 +42674,128 @@ function AdminDesktop({
       return;
     }
     restoreAndActivate(id);
+  };
+  const { openContextMenu, contextMenu } = useAdminContextMenu();
+  const refreshDesktopSites = useCallback13(async () => {
+    const result = await api.listSites();
+    if (!result.ok) {
+      return;
+    }
+    setDesktopSites(result.data.map(toDesktopSite));
+    if (sitesWindowOpen) {
+      setSitesRows(result.data.map(toWindowSite));
+    }
+  }, [api, sitesWindowOpen]);
+  const openDesktopEmptyMenu = (event) => {
+    const target = event.target;
+    if (target.closest(".desktop-window, .icon, #toolbar, #start-menu")) {
+      return;
+    }
+    openContextMenu(
+      event,
+      [
+        {
+          kind: "item",
+          id: "refresh",
+          label: "Refresh",
+          accessKey: "E",
+          onSelect: () => {
+            void refreshDesktopSites();
+          }
+        }
+      ],
+      "Desktop"
+    );
+  };
+  const openDesktopSiteMenu = (site, event) => {
+    openContextMenu(
+      event,
+      [
+        {
+          kind: "item",
+          id: "open",
+          label: "Open",
+          accessKey: "O",
+          onSelect: () => openSite(site)
+        }
+      ],
+      site.name
+    );
+  };
+  const windowIsResizable = (kind) => kind !== "users" && kind !== "my-account";
+  const openTaskMenu = (windowId, event) => {
+    const win = shell.windows.find((entry) => entry.id === windowId);
+    if (!win) {
+      return;
+    }
+    const resizable = windowIsResizable(win.kind);
+    const restoreDisabled = !win.minimized && !win.maximized;
+    openContextMenu(
+      event,
+      [
+        {
+          kind: "item",
+          id: "restore",
+          label: "Restore",
+          disabled: restoreDisabled,
+          onSelect: () => {
+            if (win.maximized) {
+              toggleMaximize(win.id);
+              return;
+            }
+            restoreAndActivate(win.id);
+          }
+        },
+        {
+          kind: "item",
+          id: "minimize",
+          label: "Minimize",
+          disabled: win.minimized,
+          onSelect: () => minimizeWindow(win.id)
+        },
+        {
+          kind: "item",
+          id: "maximize",
+          label: win.maximized ? "Restore" : "Maximize",
+          disabled: !resizable || win.maximized,
+          onSelect: () => {
+            if (!win.maximized) {
+              toggleMaximize(win.id);
+            }
+          }
+        },
+        { kind: "separator", id: "task-sep" },
+        {
+          kind: "item",
+          id: "close",
+          label: "Close",
+          onSelect: () => closeWindow(win.id)
+        }
+      ],
+      win.title
+    );
+  };
+  const openTaskbarEmptyMenu = (event) => {
+    const anyOpen = shell.windows.some((win) => !win.minimized);
+    openContextMenu(
+      event,
+      [
+        {
+          kind: "item",
+          id: "minimize-all",
+          label: "Minimize All Windows",
+          disabled: !anyOpen,
+          onSelect: () => {
+            for (const win of shell.windows) {
+              if (!win.minimized) {
+                minimizeWindow(win.id);
+              }
+            }
+          }
+        }
+      ],
+      "Taskbar"
+    );
   };
   const toggleMaximize = (id) => {
     setShell((prev) => {
@@ -41945,7 +42936,7 @@ function AdminDesktop({
       DEFAULT_WINDOW_SIZE.users
     );
   };
-  const refreshSettings = useCallback12(async () => {
+  const refreshSettings = useCallback13(async () => {
     const result = await api.getSettings();
     if (!result.ok) {
       return;
@@ -41953,7 +42944,7 @@ function AdminDesktop({
     pendingLoginRedirectRef.current = false;
     setSettings(result.data);
   }, [api]);
-  const handleSaveSettings = useCallback12(
+  const handleSaveSettings = useCallback13(
     async (patch) => {
       setSettingsSaving(true);
       setSettingsError(null);
@@ -42201,7 +43192,7 @@ function AdminDesktop({
       )
     }));
   };
-  useLayoutEffect14(() => {
+  useLayoutEffect15(() => {
     if (!deepLink || deepLinkAppliedRef.current) {
       return;
     }
@@ -42761,479 +43752,491 @@ function AdminDesktop({
       );
     }
   };
-  return /* @__PURE__ */ jsxs54("div", { ref: dashboardRef, className: cn("dashboard", className), children: [
-    /* @__PURE__ */ jsx82(
-      DesktopIconLayer,
-      {
-        sites: desktopSites,
-        apiBaseUrl,
-        windowsPersistenceKey: persistenceKey,
-        onOpenSite: openSite
-      }
-    ),
-    shell.windows.map((win) => {
-      const active = win.id === shell.activeId && !win.minimized;
-      const maximizeAction = win.maximized ? "Restore" : "Maximize";
-      const shellFrame = (child, options) => {
-        const shellResizable = options?.resizable !== false;
-        return /* @__PURE__ */ jsx82(
-          DesktopWindow,
+  return /* @__PURE__ */ jsxs54(
+    "div",
+    {
+      ref: dashboardRef,
+      className: cn("dashboard", className),
+      onContextMenu: openDesktopEmptyMenu,
+      children: [
+        /* @__PURE__ */ jsx84(
+          DesktopIconLayer,
           {
-            windowId: win.id,
-            left: win.left,
-            top: win.top,
-            zIndex: win.z,
-            width: win.width,
-            height: shellResizable ? win.height : void 0,
-            maximized: shellResizable ? win.maximized : false,
-            className: cn(win.minimized && "is-minimized"),
-            dragDisabled: win.minimized || shellResizable && win.maximized,
-            resizable: shellResizable,
-            onActivate: () => activateWindow(win.id),
-            onPositionChange: (left, top) => moveWindow(win.id, left, top),
-            onBoundsChange: shellResizable ? (bounds) => resizeWindow(win.id, bounds) : void 0,
-            onToggleMaximize: shellResizable ? () => toggleMaximize(win.id) : void 0,
-            children: child
-          },
-          win.id
-        );
-      };
-      if (win.kind === "control-panel") {
-        return shellFrame(
-          /* @__PURE__ */ jsx82(
-            ControlPanel,
-            {
-              className: cn(win.maximized && "is-maximized"),
-              inactive: !active,
-              maximized: win.maximized,
-              onClose: () => closeWindow(win.id),
-              onMinimize: () => minimizeWindow(win.id),
-              onMaximize: () => toggleMaximize(win.id),
-              onActivate: () => activateWindow(win.id),
-              onOpenSites: openSites,
-              onOpenHosts: openHosts,
-              onOpenSettings: openSettings,
-              onOpenPermissions: openPermissions,
-              onOpenRoles: openRoles,
-              onOpenUsers: openUsers
-            }
-          )
-        );
-      }
-      if (win.kind === "sites") {
-        return shellFrame(
-          /* @__PURE__ */ jsx82(
-            SitesWindow,
-            {
-              className: cn(win.maximized && "is-maximized"),
-              inactive: !active,
-              maximized: win.maximized,
-              sites: sitesRows,
-              hosts: siteFormHosts,
-              preferSelectedId: sitesPreferSelectedId,
-              adminAccess: settings?.adminAccess ?? null,
-              canEdit: canEditSites,
-              loading: sitesLoading,
-              saving: sitesCreating,
-              deleting: sitesDeleting,
-              error: sitesError,
-              formError: sitesFormError,
-              fieldErrors: sitesFieldErrors,
-              statusMessage: sitesStatusMessage,
-              onClearStatusMessage: clearSitesStatusMessage,
-              onSave: handleSaveSite,
-              onDelete: handleDeleteSite,
-              onAddHost: openHosts,
-              onAssignHost: handleAssignHost,
-              onUnassignHost: handleUnassignHost,
-              unassigning: hostsUnassigning,
-              assigning: hostsAssigning,
-              errorSoundUrl,
-              dingSoundUrl,
-              onAlertClose: dismissSitesAlert,
-              onClose: () => closeWindow(win.id),
-              onCancel: () => closeWindow(win.id),
-              onMinimize: () => minimizeWindow(win.id),
-              onMaximize: () => toggleMaximize(win.id),
-              onActivate: () => activateWindow(win.id),
-              width: win.width,
-              style: { height: "100%", minHeight: 0, width: "100%" }
-            }
-          )
-        );
-      }
-      if (win.kind === "hosts") {
-        return shellFrame(
-          /* @__PURE__ */ jsx82(
-            HostsWindow,
-            {
-              className: cn(win.maximized && "is-maximized"),
-              inactive: !active,
-              maximized: win.maximized,
-              hosts: hostsRows,
-              sites: hostFormSites,
-              preferSelectedId: hostsPreferSelectedId,
-              adminAccess: settings?.adminAccess ?? null,
-              canEdit: canEditHosts,
-              loading: hostsLoading,
-              saving: hostsCreating,
-              deleting: hostsDeleting,
-              verifying: hostsVerifying,
-              error: hostsError,
-              formError: hostsFormError,
-              fieldErrors: hostsFieldErrors,
-              statusMessage: hostsStatusMessage,
-              onClearStatusMessage: clearHostsStatusMessage,
-              onClearFormError: () => {
-                setHostsFormError(null);
-                setHostsFieldErrors({});
+            sites: desktopSites,
+            apiBaseUrl,
+            windowsPersistenceKey: persistenceKey,
+            onOpenSite: openSite,
+            onSiteContextMenu: openDesktopSiteMenu
+          }
+        ),
+        shell.windows.map((win) => {
+          const active = win.id === shell.activeId && !win.minimized;
+          const maximizeAction = win.maximized ? "Restore" : "Maximize";
+          const shellFrame = (child, options) => {
+            const shellResizable = options?.resizable !== false;
+            return /* @__PURE__ */ jsx84(
+              DesktopWindow,
+              {
+                windowId: win.id,
+                left: win.left,
+                top: win.top,
+                zIndex: win.z,
+                width: win.width,
+                height: shellResizable ? win.height : void 0,
+                maximized: shellResizable ? win.maximized : false,
+                className: cn(win.minimized && "is-minimized"),
+                dragDisabled: win.minimized || shellResizable && win.maximized,
+                resizable: shellResizable,
+                onActivate: () => activateWindow(win.id),
+                onPositionChange: (left, top) => moveWindow(win.id, left, top),
+                onBoundsChange: shellResizable ? (bounds) => resizeWindow(win.id, bounds) : void 0,
+                onToggleMaximize: shellResizable ? () => toggleMaximize(win.id) : void 0,
+                children: child
               },
-              onSave: handleSaveHost,
-              onDelete: handleDeleteHost,
-              onVerify: handleVerifyHost,
-              errorSoundUrl,
-              dingSoundUrl,
-              onAlertClose: dismissHostsAlert,
-              onClose: () => closeWindow(win.id),
-              onCancel: () => closeWindow(win.id),
-              onMinimize: () => minimizeWindow(win.id),
-              onMaximize: () => toggleMaximize(win.id),
-              onActivate: () => activateWindow(win.id),
-              width: win.width,
-              style: { height: "100%", minHeight: 0, width: "100%" }
+              win.id
+            );
+          };
+          if (win.kind === "control-panel") {
+            return shellFrame(
+              /* @__PURE__ */ jsx84(
+                ControlPanel,
+                {
+                  className: cn(win.maximized && "is-maximized"),
+                  inactive: !active,
+                  maximized: win.maximized,
+                  onClose: () => closeWindow(win.id),
+                  onMinimize: () => minimizeWindow(win.id),
+                  onMaximize: () => toggleMaximize(win.id),
+                  onActivate: () => activateWindow(win.id),
+                  onOpenSites: openSites,
+                  onOpenHosts: openHosts,
+                  onOpenSettings: openSettings,
+                  onOpenPermissions: openPermissions,
+                  onOpenRoles: openRoles,
+                  onOpenUsers: openUsers
+                }
+              )
+            );
+          }
+          if (win.kind === "sites") {
+            return shellFrame(
+              /* @__PURE__ */ jsx84(
+                SitesWindow,
+                {
+                  className: cn(win.maximized && "is-maximized"),
+                  inactive: !active,
+                  maximized: win.maximized,
+                  sites: sitesRows,
+                  hosts: siteFormHosts,
+                  preferSelectedId: sitesPreferSelectedId,
+                  adminAccess: settings?.adminAccess ?? null,
+                  canEdit: canEditSites,
+                  loading: sitesLoading,
+                  saving: sitesCreating,
+                  deleting: sitesDeleting,
+                  error: sitesError,
+                  formError: sitesFormError,
+                  fieldErrors: sitesFieldErrors,
+                  statusMessage: sitesStatusMessage,
+                  onClearStatusMessage: clearSitesStatusMessage,
+                  onSave: handleSaveSite,
+                  onDelete: handleDeleteSite,
+                  onAddHost: openHosts,
+                  onAssignHost: handleAssignHost,
+                  onUnassignHost: handleUnassignHost,
+                  unassigning: hostsUnassigning,
+                  assigning: hostsAssigning,
+                  errorSoundUrl,
+                  dingSoundUrl,
+                  onAlertClose: dismissSitesAlert,
+                  onClose: () => closeWindow(win.id),
+                  onCancel: () => closeWindow(win.id),
+                  onMinimize: () => minimizeWindow(win.id),
+                  onMaximize: () => toggleMaximize(win.id),
+                  onActivate: () => activateWindow(win.id),
+                  width: win.width,
+                  style: { height: "100%", minHeight: 0, width: "100%" }
+                }
+              )
+            );
+          }
+          if (win.kind === "hosts") {
+            return shellFrame(
+              /* @__PURE__ */ jsx84(
+                HostsWindow,
+                {
+                  className: cn(win.maximized && "is-maximized"),
+                  inactive: !active,
+                  maximized: win.maximized,
+                  hosts: hostsRows,
+                  sites: hostFormSites,
+                  preferSelectedId: hostsPreferSelectedId,
+                  adminAccess: settings?.adminAccess ?? null,
+                  canEdit: canEditHosts,
+                  loading: hostsLoading,
+                  saving: hostsCreating,
+                  deleting: hostsDeleting,
+                  verifying: hostsVerifying,
+                  error: hostsError,
+                  formError: hostsFormError,
+                  fieldErrors: hostsFieldErrors,
+                  statusMessage: hostsStatusMessage,
+                  onClearStatusMessage: clearHostsStatusMessage,
+                  onClearFormError: () => {
+                    setHostsFormError(null);
+                    setHostsFieldErrors({});
+                  },
+                  onSave: handleSaveHost,
+                  onDelete: handleDeleteHost,
+                  onVerify: handleVerifyHost,
+                  errorSoundUrl,
+                  dingSoundUrl,
+                  onAlertClose: dismissHostsAlert,
+                  onClose: () => closeWindow(win.id),
+                  onCancel: () => closeWindow(win.id),
+                  onMinimize: () => minimizeWindow(win.id),
+                  onMaximize: () => toggleMaximize(win.id),
+                  onActivate: () => activateWindow(win.id),
+                  width: win.width,
+                  style: { height: "100%", minHeight: 0, width: "100%" }
+                }
+              )
+            );
+          }
+          if (win.kind === "settings") {
+            return shellFrame(
+              /* @__PURE__ */ jsx84(
+                SettingsWindow,
+                {
+                  className: cn(win.maximized && "is-maximized"),
+                  inactive: !active,
+                  maximized: win.maximized,
+                  adminAccess: settings?.adminAccess ?? "path",
+                  domainAvailable: settings?.domainAvailable ?? false,
+                  symfonyDebugToolbar: settings?.symfonyDebugToolbar ?? true,
+                  symfonyDebugToolbarEditable: settings?.symfonyDebugToolbarEditable ?? false,
+                  canEdit: canEditSettings,
+                  loading: settingsLoading,
+                  saving: settingsSaving,
+                  error: settingsError,
+                  statusMessage: settingsStatusMessage,
+                  onClearStatusMessage: clearSettingsStatusMessage,
+                  onSave: handleSaveSettings,
+                  errorSoundUrl,
+                  dingSoundUrl,
+                  onAlertClose: dismissSettingsAlert,
+                  onClose: () => closeWindow(win.id),
+                  onCancel: () => closeWindow(win.id),
+                  onMinimize: () => minimizeWindow(win.id),
+                  onMaximize: () => toggleMaximize(win.id),
+                  onActivate: () => activateWindow(win.id),
+                  width: win.width,
+                  style: { height: "100%", minHeight: 0, width: "100%" }
+                }
+              )
+            );
+          }
+          if (win.kind === "site-settings") {
+            const siteId = win.siteId ?? 0;
+            const data = siteSettingsById[siteId];
+            const site2 = desktopSites.find((entry) => entry.id === siteId) ?? {
+              id: siteId,
+              name: win.title.replace(/ — Settings$/, "") || "Site"
+            };
+            return shellFrame(
+              /* @__PURE__ */ jsx84(
+                SiteSettingsWindow,
+                {
+                  className: cn(win.maximized && "is-maximized"),
+                  inactive: !active,
+                  maximized: win.maximized,
+                  siteName: data?.name ?? site2.name,
+                  name: data?.name ?? site2.name,
+                  description: data?.description ?? "",
+                  themeId: data?.themeId ?? "default",
+                  protected: data?.protected ?? false,
+                  faviconMediaId: data?.faviconMediaId ?? null,
+                  favicon: data?.favicon ?? null,
+                  hosts: data?.hosts ?? [],
+                  assignments: data?.assignments ?? [],
+                  capabilities: data?.capabilities ?? { manageHosts: false, manageUsers: false },
+                  canEdit: canEditSiteSettings,
+                  loading: siteSettingsLoadingId === siteId,
+                  saving: siteSettingsSavingId === siteId,
+                  error: siteSettingsError,
+                  statusMessage: siteSettingsStatusMessage,
+                  onClearStatusMessage: () => setSiteSettingsStatusMessage(null),
+                  onSave: (patch) => {
+                    void handleSaveSiteSettings(siteId, patch);
+                  },
+                  onManageHosts: () => {
+                    openHosts();
+                  },
+                  onManageUsers: () => {
+                    openUsers();
+                  },
+                  errorSoundUrl,
+                  dingSoundUrl,
+                  onAlertClose: () => setSiteSettingsError(null),
+                  onClose: () => closeWindow(win.id),
+                  onMinimize: () => minimizeWindow(win.id),
+                  onMaximize: () => toggleMaximize(win.id),
+                  onActivate: () => activateWindow(win.id),
+                  width: win.width,
+                  style: { height: "100%", minHeight: 0, width: "100%" }
+                }
+              )
+            );
+          }
+          if (win.kind === "document-editor") {
+            const siteId = win.siteId ?? 0;
+            const nodeId = win.contentNodeId ?? 0;
+            const key = documentCacheKey(siteId, nodeId);
+            const data = documentsByKey[key];
+            return shellFrame(
+              /* @__PURE__ */ jsx84(
+                DocumentEditorWindow,
+                {
+                  className: cn(win.maximized && "is-maximized"),
+                  inactive: !active,
+                  maximized: win.maximized,
+                  title: win.title,
+                  documentTitle: data?.title ?? win.title,
+                  bodyJson: data?.body ?? null,
+                  publication: data?.publication ?? "draft",
+                  loading: documentLoadingKey === key,
+                  saving: documentSavingKey === key,
+                  canEdit: canEditDocuments,
+                  error: documentError,
+                  statusMessage: documentStatusMessage,
+                  onClearStatusMessage: () => setDocumentStatusMessage(null),
+                  onSave: (payload) => {
+                    void handleSaveDocument(siteId, nodeId, payload);
+                  },
+                  errorSoundUrl,
+                  onAlertClose: () => setDocumentError(null),
+                  onClose: () => closeWindow(win.id),
+                  onMinimize: () => minimizeWindow(win.id),
+                  onMaximize: () => toggleMaximize(win.id),
+                  onActivate: () => activateWindow(win.id),
+                  width: win.width,
+                  style: { height: "100%", minHeight: 0, width: "100%" }
+                }
+              )
+            );
+          }
+          if (win.kind === "permissions") {
+            return shellFrame(
+              /* @__PURE__ */ jsx84(
+                PermissionsWindow,
+                {
+                  className: cn(win.maximized && "is-maximized"),
+                  inactive: !active,
+                  maximized: win.maximized,
+                  permissions: permissionsRows,
+                  preferSelectedId: permissionsPreferSelectedId,
+                  canEdit: canEditPermissions,
+                  loading: permissionsLoading,
+                  saving: permissionsCreating,
+                  deleting: permissionsDeleting,
+                  error: permissionsError,
+                  formError: permissionsFormError,
+                  fieldErrors: permissionsFieldErrors,
+                  statusMessage: permissionsStatusMessage,
+                  onClearStatusMessage: clearPermissionsStatusMessage,
+                  onSave: handleSavePermission,
+                  onDelete: handleDeletePermission,
+                  errorSoundUrl,
+                  dingSoundUrl,
+                  onAlertClose: dismissPermissionsAlert,
+                  onClose: () => closeWindow(win.id),
+                  onCancel: () => closeWindow(win.id),
+                  onMinimize: () => minimizeWindow(win.id),
+                  onMaximize: () => toggleMaximize(win.id),
+                  onActivate: () => activateWindow(win.id),
+                  width: win.width,
+                  style: { height: "100%", minHeight: 0, width: "100%" }
+                }
+              )
+            );
+          }
+          if (win.kind === "roles") {
+            return shellFrame(
+              /* @__PURE__ */ jsx84(
+                RolesWindow,
+                {
+                  className: cn(win.maximized && "is-maximized"),
+                  inactive: !active,
+                  maximized: win.maximized,
+                  roles: rolesRows,
+                  permissions: rolesPermissionOptions,
+                  preferSelectedId: rolesPreferSelectedId,
+                  canEdit: canEditRoles,
+                  loading: rolesLoading,
+                  saving: rolesCreating,
+                  deleting: rolesDeleting,
+                  error: rolesError,
+                  formError: rolesFormError,
+                  fieldErrors: rolesFieldErrors,
+                  statusMessage: rolesStatusMessage,
+                  onClearStatusMessage: clearRolesStatusMessage,
+                  onSave: handleSaveRole,
+                  onDelete: handleDeleteRole,
+                  onAddPermission: openPermissions,
+                  errorSoundUrl,
+                  dingSoundUrl,
+                  onAlertClose: dismissRolesAlert,
+                  onClose: () => closeWindow(win.id),
+                  onCancel: () => closeWindow(win.id),
+                  onMinimize: () => minimizeWindow(win.id),
+                  onMaximize: () => toggleMaximize(win.id),
+                  onActivate: () => activateWindow(win.id),
+                  width: win.width,
+                  style: { height: "100%", minHeight: 0, width: "100%" }
+                }
+              )
+            );
+          }
+          if (win.kind === "users") {
+            return shellFrame(
+              /* @__PURE__ */ jsx84(
+                UsersWindow,
+                {
+                  className: cn(win.maximized && "is-maximized"),
+                  inactive: !active,
+                  users: usersRows,
+                  roles: usersRoleOptions,
+                  sites: usersSiteOptions,
+                  preferSelectedId: usersPreferSelectedId,
+                  currentUserId,
+                  capabilities: usersCaps,
+                  loading: usersLoading,
+                  saving: usersCreating,
+                  deleting: usersDeleting,
+                  settingPassword: usersSettingPassword,
+                  error: usersError,
+                  formError: usersFormError,
+                  fieldErrors: usersFieldErrors,
+                  passwordFormError: usersPasswordFormError,
+                  passwordFieldErrors: usersPasswordFieldErrors,
+                  statusMessage: usersStatusMessage,
+                  onClearStatusMessage: clearUsersStatusMessage,
+                  onSave: handleSaveUser,
+                  onDelete: handleDeleteUser,
+                  onSetPassword: handleSetUserPassword,
+                  onAddRole: openRoles,
+                  onOpenMyAccount: openMyAccount,
+                  errorSoundUrl,
+                  dingSoundUrl,
+                  onAlertClose: dismissUsersAlert,
+                  onClose: () => closeWindow(win.id),
+                  onCancel: () => closeWindow(win.id),
+                  onMinimize: () => minimizeWindow(win.id),
+                  onActivate: () => activateWindow(win.id),
+                  width: win.width
+                }
+              ),
+              { resizable: false }
+            );
+          }
+          if (win.kind === "my-account") {
+            if (currentUserId == null) {
+              return null;
             }
-          )
-        );
-      }
-      if (win.kind === "settings") {
-        return shellFrame(
-          /* @__PURE__ */ jsx82(
-            SettingsWindow,
-            {
-              className: cn(win.maximized && "is-maximized"),
-              inactive: !active,
-              maximized: win.maximized,
-              adminAccess: settings?.adminAccess ?? "path",
-              domainAvailable: settings?.domainAvailable ?? false,
-              symfonyDebugToolbar: settings?.symfonyDebugToolbar ?? true,
-              symfonyDebugToolbarEditable: settings?.symfonyDebugToolbarEditable ?? false,
-              canEdit: canEditSettings,
-              loading: settingsLoading,
-              saving: settingsSaving,
-              error: settingsError,
-              statusMessage: settingsStatusMessage,
-              onClearStatusMessage: clearSettingsStatusMessage,
-              onSave: handleSaveSettings,
-              errorSoundUrl,
-              dingSoundUrl,
-              onAlertClose: dismissSettingsAlert,
-              onClose: () => closeWindow(win.id),
-              onCancel: () => closeWindow(win.id),
-              onMinimize: () => minimizeWindow(win.id),
-              onMaximize: () => toggleMaximize(win.id),
-              onActivate: () => activateWindow(win.id),
-              width: win.width,
-              style: { height: "100%", minHeight: 0, width: "100%" }
-            }
-          )
-        );
-      }
-      if (win.kind === "site-settings") {
-        const siteId = win.siteId ?? 0;
-        const data = siteSettingsById[siteId];
-        const site2 = desktopSites.find((entry) => entry.id === siteId) ?? {
-          id: siteId,
-          name: win.title.replace(/ — Settings$/, "") || "Site"
-        };
-        return shellFrame(
-          /* @__PURE__ */ jsx82(
-            SiteSettingsWindow,
-            {
-              className: cn(win.maximized && "is-maximized"),
-              inactive: !active,
-              maximized: win.maximized,
-              siteName: data?.name ?? site2.name,
-              name: data?.name ?? site2.name,
-              description: data?.description ?? "",
-              themeId: data?.themeId ?? "default",
-              protected: data?.protected ?? false,
-              faviconMediaId: data?.faviconMediaId ?? null,
-              favicon: data?.favicon ?? null,
-              hosts: data?.hosts ?? [],
-              assignments: data?.assignments ?? [],
-              capabilities: data?.capabilities ?? { manageHosts: false, manageUsers: false },
-              canEdit: canEditSiteSettings,
-              loading: siteSettingsLoadingId === siteId,
-              saving: siteSettingsSavingId === siteId,
-              error: siteSettingsError,
-              statusMessage: siteSettingsStatusMessage,
-              onClearStatusMessage: () => setSiteSettingsStatusMessage(null),
-              onSave: (patch) => {
-                void handleSaveSiteSettings(siteId, patch);
-              },
-              onManageHosts: () => {
-                openHosts();
-              },
-              onManageUsers: () => {
-                openUsers();
-              },
-              errorSoundUrl,
-              dingSoundUrl,
-              onAlertClose: () => setSiteSettingsError(null),
-              onClose: () => closeWindow(win.id),
-              onMinimize: () => minimizeWindow(win.id),
-              onMaximize: () => toggleMaximize(win.id),
-              onActivate: () => activateWindow(win.id),
-              width: win.width,
-              style: { height: "100%", minHeight: 0, width: "100%" }
-            }
-          )
-        );
-      }
-      if (win.kind === "document-editor") {
-        const siteId = win.siteId ?? 0;
-        const nodeId = win.contentNodeId ?? 0;
-        const key = documentCacheKey(siteId, nodeId);
-        const data = documentsByKey[key];
-        return shellFrame(
-          /* @__PURE__ */ jsx82(
-            DocumentEditorWindow,
-            {
-              className: cn(win.maximized && "is-maximized"),
-              inactive: !active,
-              maximized: win.maximized,
-              title: win.title,
-              documentTitle: data?.title ?? win.title,
-              bodyJson: data?.body ?? null,
-              publication: data?.publication ?? "draft",
-              loading: documentLoadingKey === key,
-              saving: documentSavingKey === key,
-              canEdit: canEditDocuments,
-              error: documentError,
-              statusMessage: documentStatusMessage,
-              onClearStatusMessage: () => setDocumentStatusMessage(null),
-              onSave: (payload) => {
-                void handleSaveDocument(siteId, nodeId, payload);
-              },
-              errorSoundUrl,
-              onAlertClose: () => setDocumentError(null),
-              onClose: () => closeWindow(win.id),
-              onMinimize: () => minimizeWindow(win.id),
-              onMaximize: () => toggleMaximize(win.id),
-              onActivate: () => activateWindow(win.id),
-              width: win.width,
-              style: { height: "100%", minHeight: 0, width: "100%" }
-            }
-          )
-        );
-      }
-      if (win.kind === "permissions") {
-        return shellFrame(
-          /* @__PURE__ */ jsx82(
-            PermissionsWindow,
-            {
-              className: cn(win.maximized && "is-maximized"),
-              inactive: !active,
-              maximized: win.maximized,
-              permissions: permissionsRows,
-              preferSelectedId: permissionsPreferSelectedId,
-              canEdit: canEditPermissions,
-              loading: permissionsLoading,
-              saving: permissionsCreating,
-              deleting: permissionsDeleting,
-              error: permissionsError,
-              formError: permissionsFormError,
-              fieldErrors: permissionsFieldErrors,
-              statusMessage: permissionsStatusMessage,
-              onClearStatusMessage: clearPermissionsStatusMessage,
-              onSave: handleSavePermission,
-              onDelete: handleDeletePermission,
-              errorSoundUrl,
-              dingSoundUrl,
-              onAlertClose: dismissPermissionsAlert,
-              onClose: () => closeWindow(win.id),
-              onCancel: () => closeWindow(win.id),
-              onMinimize: () => minimizeWindow(win.id),
-              onMaximize: () => toggleMaximize(win.id),
-              onActivate: () => activateWindow(win.id),
-              width: win.width,
-              style: { height: "100%", minHeight: 0, width: "100%" }
-            }
-          )
-        );
-      }
-      if (win.kind === "roles") {
-        return shellFrame(
-          /* @__PURE__ */ jsx82(
-            RolesWindow,
-            {
-              className: cn(win.maximized && "is-maximized"),
-              inactive: !active,
-              maximized: win.maximized,
-              roles: rolesRows,
-              permissions: rolesPermissionOptions,
-              preferSelectedId: rolesPreferSelectedId,
-              canEdit: canEditRoles,
-              loading: rolesLoading,
-              saving: rolesCreating,
-              deleting: rolesDeleting,
-              error: rolesError,
-              formError: rolesFormError,
-              fieldErrors: rolesFieldErrors,
-              statusMessage: rolesStatusMessage,
-              onClearStatusMessage: clearRolesStatusMessage,
-              onSave: handleSaveRole,
-              onDelete: handleDeleteRole,
-              onAddPermission: openPermissions,
-              errorSoundUrl,
-              dingSoundUrl,
-              onAlertClose: dismissRolesAlert,
-              onClose: () => closeWindow(win.id),
-              onCancel: () => closeWindow(win.id),
-              onMinimize: () => minimizeWindow(win.id),
-              onMaximize: () => toggleMaximize(win.id),
-              onActivate: () => activateWindow(win.id),
-              width: win.width,
-              style: { height: "100%", minHeight: 0, width: "100%" }
-            }
-          )
-        );
-      }
-      if (win.kind === "users") {
-        return shellFrame(
-          /* @__PURE__ */ jsx82(
-            UsersWindow,
-            {
-              className: cn(win.maximized && "is-maximized"),
-              inactive: !active,
-              users: usersRows,
-              roles: usersRoleOptions,
-              sites: usersSiteOptions,
-              preferSelectedId: usersPreferSelectedId,
-              currentUserId,
-              capabilities: usersCaps,
-              loading: usersLoading,
-              saving: usersCreating,
-              deleting: usersDeleting,
-              settingPassword: usersSettingPassword,
-              error: usersError,
-              formError: usersFormError,
-              fieldErrors: usersFieldErrors,
-              passwordFormError: usersPasswordFormError,
-              passwordFieldErrors: usersPasswordFieldErrors,
-              statusMessage: usersStatusMessage,
-              onClearStatusMessage: clearUsersStatusMessage,
-              onSave: handleSaveUser,
-              onDelete: handleDeleteUser,
-              onSetPassword: handleSetUserPassword,
-              onAddRole: openRoles,
-              onOpenMyAccount: openMyAccount,
-              errorSoundUrl,
-              dingSoundUrl,
-              onAlertClose: dismissUsersAlert,
-              onClose: () => closeWindow(win.id),
-              onCancel: () => closeWindow(win.id),
-              onMinimize: () => minimizeWindow(win.id),
-              onActivate: () => activateWindow(win.id),
-              width: win.width
-            }
-          ),
-          { resizable: false }
-        );
-      }
-      if (win.kind === "my-account") {
-        if (currentUserId == null) {
-          return null;
-        }
-        return shellFrame(
-          /* @__PURE__ */ jsx82(
-            MyAccountWindow,
-            {
-              api,
-              userId: currentUserId,
-              defaultAvatarUrl,
-              errorSoundUrl,
-              dingSoundUrl,
-              inactive: !active,
-              onClose: () => closeWindow(win.id),
-              onMinimize: () => minimizeWindow(win.id),
-              onActivate: () => activateWindow(win.id)
-            },
-            `my-account-${currentUserId}`
-          ),
-          { resizable: false }
-        );
-      }
-      const site = desktopSites.find((entry) => entry.id === win.siteId) ?? {
-        id: win.siteId ?? 0,
-        name: win.title
-      };
-      const siteIdNum = typeof site.id === "number" ? site.id : Number(site.id);
-      const siteTitleIcon = siteGlyphKind(site.slug);
-      const siteTitleIconUrl = siteFaviconFileUrl(
-        siteIdNum,
-        site.faviconMediaId,
-        apiBaseUrl
-      );
-      return shellFrame(
-        /* @__PURE__ */ jsx82(
-          SiteFileExplorer,
-          {
-            className: cn(win.maximized && "is-maximized"),
-            inactive: !active,
-            title: win.title,
-            titleIcon: siteTitleIcon,
-            titleIconUrl: siteTitleIconUrl,
-            api: canEditSites ? api : void 0,
-            siteId: siteIdNum,
-            siteName: site.name,
-            tree: explorerTreeForSite(site),
-            forestRefreshKey: explorerForestRefreshBySite[siteIdNum] ?? 0,
-            onOpenSiteSettings: () => openSiteSettings(site),
-            onOpenDocument: (item) => {
-              const ref = parseExplorerEntityId(item.id);
-              if (ref?.type !== "node") {
-                return;
+            return shellFrame(
+              /* @__PURE__ */ jsx84(
+                MyAccountWindow,
+                {
+                  api,
+                  userId: currentUserId,
+                  defaultAvatarUrl,
+                  errorSoundUrl,
+                  dingSoundUrl,
+                  inactive: !active,
+                  onClose: () => closeWindow(win.id),
+                  onMinimize: () => minimizeWindow(win.id),
+                  onActivate: () => activateWindow(win.id)
+                },
+                `my-account-${currentUserId}`
+              ),
+              { resizable: false }
+            );
+          }
+          const site = desktopSites.find((entry) => entry.id === win.siteId) ?? {
+            id: win.siteId ?? 0,
+            name: win.title
+          };
+          const siteIdNum = typeof site.id === "number" ? site.id : Number(site.id);
+          const siteTitleIcon = siteGlyphKind(site.slug);
+          const siteTitleIconUrl = siteFaviconFileUrl(
+            siteIdNum,
+            site.faviconMediaId,
+            apiBaseUrl
+          );
+          return shellFrame(
+            /* @__PURE__ */ jsx84(
+              SiteFileExplorer,
+              {
+                className: cn(win.maximized && "is-maximized"),
+                inactive: !active,
+                title: win.title,
+                titleIcon: siteTitleIcon,
+                titleIconUrl: siteTitleIconUrl,
+                api: canEditSites ? api : void 0,
+                siteId: siteIdNum,
+                siteName: site.name,
+                tree: explorerTreeForSite(site),
+                forestRefreshKey: explorerForestRefreshBySite[siteIdNum] ?? 0,
+                onOpenSiteSettings: () => openSiteSettings(site),
+                onOpenDocument: (item) => {
+                  const ref = parseExplorerEntityId(item.id);
+                  if (ref?.type !== "node") {
+                    return;
+                  }
+                  openDocumentEditor(site, ref.id, item.label);
+                },
+                onClose: () => closeWindow(win.id),
+                onMinimize: () => minimizeWindow(win.id),
+                onMaximize: () => toggleMaximize(win.id),
+                maximizeAction
               }
-              openDocumentEditor(site, ref.id, item.label);
-            },
-            onClose: () => closeWindow(win.id),
-            onMinimize: () => minimizeWindow(win.id),
-            onMaximize: () => toggleMaximize(win.id),
-            maximizeAction
-          }
-        )
-      );
-    }),
-    /* @__PURE__ */ jsx82(
-      Taskbar,
-      {
-        windows: shell.windows,
-        activeId: shell.activeId,
-        onTaskClick: handleTaskClick,
-        onMenuClick: toggleStartMenu,
-        menuExpanded: startMenuOpen,
-        siteTaskGlyphById,
-        siteTaskIconUrlById,
-        startMenu: /* @__PURE__ */ jsx82(
-          StartMenu,
+            )
+          );
+        }),
+        /* @__PURE__ */ jsx84(
+          Taskbar,
           {
-            open: startMenuOpen,
-            onClose: closeStartMenu,
-            onOpenControlPanel: openControlPanel,
-            onOpenMyAccount: openMyAccount,
-            logoutHref
+            windows: shell.windows,
+            activeId: shell.activeId,
+            onTaskClick: handleTaskClick,
+            onTaskContextMenu: openTaskMenu,
+            onTaskbarContextMenu: openTaskbarEmptyMenu,
+            onMenuClick: toggleStartMenu,
+            menuExpanded: startMenuOpen,
+            siteTaskGlyphById,
+            siteTaskIconUrlById,
+            startMenu: /* @__PURE__ */ jsx84(
+              StartMenu,
+              {
+                open: startMenuOpen,
+                onClose: closeStartMenu,
+                onOpenControlPanel: openControlPanel,
+                onOpenMyAccount: openMyAccount,
+                logoutHref
+              }
+            )
           }
-        )
-      }
-    )
-  ] });
+        ),
+        contextMenu
+      ]
+    }
+  );
 }
 
 // src/themes/default/components/SiteHeader/SiteHeader.tsx
-import { jsx as jsx83, jsxs as jsxs55 } from "react/jsx-runtime";
+import { jsx as jsx85, jsxs as jsxs55 } from "react/jsx-runtime";
 function SiteHeader({ siteName, navItems = [], actions, className }) {
-  return /* @__PURE__ */ jsx83(
+  return /* @__PURE__ */ jsx85(
     "header",
     {
       className: cn(
@@ -43241,7 +44244,7 @@ function SiteHeader({ siteName, navItems = [], actions, className }) {
         className
       ),
       children: /* @__PURE__ */ jsxs55("div", { className: "mx-auto flex max-w-5xl items-center justify-between gap-6 px-6 py-4", children: [
-        /* @__PURE__ */ jsx83(
+        /* @__PURE__ */ jsx85(
           "a",
           {
             href: "/",
@@ -43249,7 +44252,7 @@ function SiteHeader({ siteName, navItems = [], actions, className }) {
             children: siteName
           }
         ),
-        /* @__PURE__ */ jsx83("nav", { className: "flex flex-1 items-center gap-4", "aria-label": "Primary", children: navItems.map((item) => /* @__PURE__ */ jsx83(
+        /* @__PURE__ */ jsx85("nav", { className: "flex flex-1 items-center gap-4", "aria-label": "Primary", children: navItems.map((item) => /* @__PURE__ */ jsx85(
           "a",
           {
             href: item.href,
@@ -43261,14 +44264,14 @@ function SiteHeader({ siteName, navItems = [], actions, className }) {
           },
           `${item.label}:${item.href}`
         )) }),
-        actions ? /* @__PURE__ */ jsx83("div", { className: "flex items-center gap-2", children: actions }) : null
+        actions ? /* @__PURE__ */ jsx85("div", { className: "flex items-center gap-2", children: actions }) : null
       ] })
     }
   );
 }
 
 // src/themes/default/components/Hero/Hero.tsx
-import { jsx as jsx84, jsxs as jsxs56 } from "react/jsx-runtime";
+import { jsx as jsx86, jsxs as jsxs56 } from "react/jsx-runtime";
 function Hero({ title, subtitle, actions, className }) {
   return /* @__PURE__ */ jsxs56(
     "section",
@@ -43278,7 +44281,7 @@ function Hero({ title, subtitle, actions, className }) {
         className
       ),
       children: [
-        /* @__PURE__ */ jsx84(
+        /* @__PURE__ */ jsx86(
           "div",
           {
             className: "pointer-events-none absolute inset-0 opacity-40",
@@ -43289,9 +44292,9 @@ function Hero({ title, subtitle, actions, className }) {
           }
         ),
         /* @__PURE__ */ jsxs56("div", { className: "relative mx-auto flex min-h-[70vh] max-w-5xl flex-col justify-end gap-4 px-6 pb-16 pt-24", children: [
-          /* @__PURE__ */ jsx84("h1", { className: "max-w-3xl font-[family-name:var(--wh-font-display)] text-5xl leading-tight md:text-6xl", children: title }),
-          subtitle ? /* @__PURE__ */ jsx84("p", { className: "max-w-xl text-lg text-[var(--wh-color-canvas)]/90", children: subtitle }) : null,
-          actions ? /* @__PURE__ */ jsx84("div", { className: "mt-2 flex flex-wrap gap-3", children: actions }) : null
+          /* @__PURE__ */ jsx86("h1", { className: "max-w-3xl font-[family-name:var(--wh-font-display)] text-5xl leading-tight md:text-6xl", children: title }),
+          subtitle ? /* @__PURE__ */ jsx86("p", { className: "max-w-xl text-lg text-[var(--wh-color-canvas)]/90", children: subtitle }) : null,
+          actions ? /* @__PURE__ */ jsx86("div", { className: "mt-2 flex flex-wrap gap-3", children: actions }) : null
         ] })
       ]
     }
@@ -43420,6 +44423,7 @@ export {
   isExplorerTreeExpandable,
   isUnauthorizedResult,
   isUnderExplorerTrash,
+  menuGlyph,
   normalizeDocumentBodyJson,
   parseAdminDeepLink,
   pasteExplorerClipboard,
@@ -43430,6 +44434,7 @@ export {
   undoExplorerAction,
   undoExplorerDelete,
   undoExplorerPaste,
+  useAdminContextMenu,
   useCustomScrollbar,
   useTableView,
   wouldLoseDomainAdmin

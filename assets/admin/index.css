@@ -2326,6 +2326,16 @@ html[data-wh-theme=admin] {
   background: var(--surface, #c0c0c0);
   box-shadow: var(--border-raised-outer), var(--border-raised-inner);
   box-sizing: border-box;
+  position: relative;
+}
+[data-wh-theme=admin] .menu-popup-row {
+  position: relative;
+}
+[data-wh-theme=admin] .menu-popup-cascade {
+  position: absolute;
+  left: calc(100% - 2px);
+  top: -2px;
+  z-index: 1;
 }
 [data-wh-theme=admin] .menu-popup-separator {
   height: 0;
@@ -2434,6 +2444,9 @@ html[data-wh-theme=admin] {
 }
 [data-wh-theme=admin] .menu-popup-glyph.undo {
   background-image: url("./icons/toolbar/explorer_undo.svg");
+}
+[data-wh-theme=admin] .menu-popup-glyph.settings {
+  background-image: url("./icons/system/settings.svg");
 }
 [data-wh-theme=admin] {
   /* Product bricks (shell + layouts; CSS only in Phase 1) */

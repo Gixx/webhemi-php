@@ -14,7 +14,7 @@ use App\Repository\ContentNodeRepository;
 use App\Repository\MediaAssetRepository;
 
 /**
- * Builds the four-root File Explorer forest for a site (Slice 2).
+ * Builds the three-root File Explorer forest for a site (Slice 2).
  *
  * Shape matches webhemi-ui `ExplorerItem` (string ids, roles, nested children).
  */
@@ -42,7 +42,6 @@ final class ExplorerForestMapper
             $this->buildSiteRoot($site, $siteNodes),
             $this->buildMediaRoot($siteId, $mediaFolders, $liveAssets),
             $this->buildTrashRoot($siteId, $trashNodes, $trashMedia),
-            $this->buildSettingsRoot($siteId),
         ];
     }
 
@@ -117,21 +116,6 @@ final class ExplorerForestMapper
             'typeLabel' => 'Recycle Bin',
             'expandable' => false,
             'children' => $children,
-        ];
-    }
-
-    /**
-     * @return array<string, mixed>
-     */
-    private function buildSettingsRoot(int $siteId): array
-    {
-        return [
-            'id' => 'site-' . $siteId . '-settings',
-            'label' => 'Settings',
-            'kind' => 'settings',
-            'role' => 'settings',
-            'typeLabel' => 'Settings',
-            'expandable' => false,
         ];
     }
 

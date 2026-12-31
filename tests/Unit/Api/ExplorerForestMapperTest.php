@@ -17,7 +17,7 @@ use PHPUnit\Framework\TestCase;
 
 final class ExplorerForestMapperTest extends TestCase
 {
-    public function testBuildFourRootsWithNestedSiteAndMedia(): void
+    public function testBuildThreeRootsWithNestedSiteAndMedia(): void
     {
         $site = (new Site())->setSlug('main')->setName('Main Site');
         $siteRef = new \ReflectionProperty(Site::class, 'id');
@@ -93,7 +93,7 @@ final class ExplorerForestMapperTest extends TestCase
 
         $forest = (new ExplorerForestMapper($nodes, $media))->build($site);
 
-        self::assertCount(4, $forest);
+        self::assertCount(3, $forest);
         self::assertSame('site-3', $forest[0]['id']);
         self::assertSame('site', $forest[0]['role']);
         self::assertSame('site-main', $forest[0]['kind']);
@@ -115,8 +115,5 @@ final class ExplorerForestMapperTest extends TestCase
         self::assertFalse($forest[2]['expandable']);
         self::assertSame('node-99', $forest[2]['children'][0]['id']);
         self::assertFalse($forest[2]['children'][0]['expandable']);
-
-        self::assertSame('site-3-settings', $forest[3]['id']);
-        self::assertArrayNotHasKey('disabled', $forest[3]);
     }
 }
