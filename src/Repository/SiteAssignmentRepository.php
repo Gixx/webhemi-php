@@ -9,6 +9,7 @@ use App\Entity\SiteAssignment;
 use App\Entity\User;
 use Doctrine\Bundle\DoctrineBundle\Repository\ServiceEntityRepository;
 use Doctrine\Persistence\ManagerRegistry;
+use SortDirection;
 
 /** @extends ServiceEntityRepository<SiteAssignment> */
 class SiteAssignmentRepository extends ServiceEntityRepository
@@ -36,7 +37,7 @@ class SiteAssignmentRepository extends ServiceEntityRepository
             ->addSelect('u')
             ->leftJoin('a.role', 'r')
             ->addSelect('r')
-            ->orderBy('u.email', 'ASC')
+            ->orderBy('u.email', SortDirection::Ascending)
             ->getQuery()
             ->getResult();
     }

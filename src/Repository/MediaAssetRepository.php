@@ -8,6 +8,7 @@ use App\Entity\MediaAsset;
 use App\Entity\Site;
 use Doctrine\Bundle\DoctrineBundle\Repository\ServiceEntityRepository;
 use Doctrine\Persistence\ManagerRegistry;
+use SortDirection;
 
 /**
  * @extends ServiceEntityRepository<MediaAsset>
@@ -36,7 +37,7 @@ class MediaAssetRepository extends ServiceEntityRepository
             ->andWhere('a.site = :site')
             ->andWhere('a.deletedAt IS NULL')
             ->setParameter('site', $site)
-            ->orderBy('a.originalFilename', 'ASC');
+            ->orderBy('a.originalFilename', SortDirection::Ascending);
 
         if (null === $folderNodeId) {
             $qb->andWhere('a.folderNode IS NULL');
@@ -61,7 +62,7 @@ class MediaAssetRepository extends ServiceEntityRepository
             ->andWhere('a.site = :site')
             ->andWhere('a.deletedAt IS NULL')
             ->setParameter('site', $site)
-            ->orderBy('a.originalFilename', 'ASC')
+            ->orderBy('a.originalFilename', SortDirection::Ascending)
             ->getQuery()
             ->getResult();
     }
@@ -76,7 +77,7 @@ class MediaAssetRepository extends ServiceEntityRepository
             ->andWhere('a.site = :site')
             ->andWhere('a.deletedAt IS NOT NULL')
             ->setParameter('site', $site)
-            ->orderBy('a.deletedAt', 'DESC')
+            ->orderBy('a.deletedAt', SortDirection::Descending)
             ->getQuery()
             ->getResult();
     }

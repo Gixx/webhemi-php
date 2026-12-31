@@ -10,6 +10,7 @@ use App\Entity\ContentTree;
 use App\Entity\Site;
 use Doctrine\Bundle\DoctrineBundle\Repository\ServiceEntityRepository;
 use Doctrine\Persistence\ManagerRegistry;
+use SortDirection;
 
 /**
  * @extends ServiceEntityRepository<ContentNode>
@@ -61,8 +62,8 @@ class ContentNodeRepository extends ServiceEntityRepository
             ->andWhere('n.deletedAt IS NULL')
             ->setParameter('site', $site)
             ->setParameter('tree', $tree)
-            ->orderBy('n.sortOrder', 'ASC')
-            ->addOrderBy('n.title', 'ASC');
+            ->orderBy('n.sortOrder', SortDirection::Ascending)
+            ->addOrderBy('n.title', SortDirection::Ascending);
 
         if ($parent instanceof ContentNode) {
             $qb->andWhere('n.parent = :parent')->setParameter('parent', $parent);
@@ -88,8 +89,8 @@ class ContentNodeRepository extends ServiceEntityRepository
             ->andWhere('n.deletedAt IS NULL')
             ->setParameter('site', $site)
             ->setParameter('tree', $tree)
-            ->orderBy('n.sortOrder', 'ASC')
-            ->addOrderBy('n.title', 'ASC')
+            ->orderBy('n.sortOrder', SortDirection::Ascending)
+            ->addOrderBy('n.title', SortDirection::Ascending)
             ->getQuery()
             ->getResult();
     }
@@ -104,7 +105,7 @@ class ContentNodeRepository extends ServiceEntityRepository
             ->andWhere('n.site = :site')
             ->andWhere('n.deletedAt IS NOT NULL')
             ->setParameter('site', $site)
-            ->orderBy('n.deletedAt', 'DESC')
+            ->orderBy('n.deletedAt', SortDirection::Descending)
             ->getQuery()
             ->getResult();
     }
@@ -172,7 +173,7 @@ class ContentNodeRepository extends ServiceEntityRepository
             ->andWhere('n.deletedAt IS NULL')
             ->setParameter('mid', $mediaAssetId)
             ->setParameter('kind', ContentNodeKind::MediaRef)
-            ->orderBy('n.title', 'ASC')
+            ->orderBy('n.title', SortDirection::Ascending)
             ->getQuery()
             ->getResult();
     }
@@ -194,7 +195,7 @@ class ContentNodeRepository extends ServiceEntityRepository
             ->setParameter('site', $site)
             ->setParameter('kind', ContentNodeKind::Document)
             ->setParameter('empty', '')
-            ->orderBy('n.title', 'ASC')
+            ->orderBy('n.title', SortDirection::Ascending)
             ->getQuery()
             ->getResult();
     }

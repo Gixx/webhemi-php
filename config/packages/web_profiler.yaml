@@ -4,18 +4,15 @@ when@dev:
 
     framework:
         profiler:
-            collect_serializer_data: true
+            excluded_paths:
+                - '^/\.well-known/'
+                - '^/favicon\.ico$'
 
 when@stage:
     web_profiler:
         toolbar: true
 
-    framework:
-        profiler:
-            collect_serializer_data: true
-
 when@test:
     framework:
         profiler:
             collect: false
-            collect_serializer_data: true

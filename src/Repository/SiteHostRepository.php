@@ -9,6 +9,7 @@ use App\Entity\SiteHost;
 use App\Entity\SurfaceType;
 use Doctrine\Bundle\DoctrineBundle\Repository\ServiceEntityRepository;
 use Doctrine\Persistence\ManagerRegistry;
+use SortDirection;
 
 /** @extends ServiceEntityRepository<SiteHost> */
 class SiteHostRepository extends ServiceEntityRepository
@@ -36,7 +37,7 @@ class SiteHostRepository extends ServiceEntityRepository
             ->andWhere('h.isEnabled = true')
             ->setParameter('slug', Site::MAIN_SLUG)
             ->setParameter('surface', SurfaceType::Site)
-            ->orderBy('h.id', 'ASC')
+            ->orderBy('h.id', SortDirection::Ascending)
             ->getQuery()
             ->getResult();
 
@@ -67,7 +68,7 @@ class SiteHostRepository extends ServiceEntityRepository
             ->setParameter('slug', Site::MAIN_SLUG)
             ->setParameter('surface', SurfaceType::Admin)
             ->setParameter('verification', 'verified')
-            ->orderBy('h.id', 'ASC')
+            ->orderBy('h.id', SortDirection::Ascending)
             ->setMaxResults(1)
             ->getQuery()
             ->getOneOrNullResult();
@@ -81,7 +82,7 @@ class SiteHostRepository extends ServiceEntityRepository
         return $this->createQueryBuilder('h')
             ->andWhere('h.surface = :surface')
             ->setParameter('surface', SurfaceType::Admin)
-            ->orderBy('h.id', 'ASC')
+            ->orderBy('h.id', SortDirection::Ascending)
             ->setMaxResults(1)
             ->getQuery()
             ->getOneOrNullResult();
