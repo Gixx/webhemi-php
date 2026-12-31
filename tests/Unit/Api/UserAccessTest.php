@@ -49,7 +49,7 @@ final class UserAccessTest extends TestCase
         $otherRef = new \ReflectionProperty(User::class, 'id');
         $otherRef->setValue($other, 9);
 
-        $auth = $this->createMock(AuthorizationCheckerInterface::class);
+        $auth = $this->createStub(AuthorizationCheckerInterface::class);
         $auth->method('isGranted')->willReturn(false);
 
         $access = new UserAccess($auth);
@@ -70,7 +70,7 @@ final class UserAccessTest extends TestCase
         $otherRef = new \ReflectionProperty(User::class, 'id');
         $otherRef->setValue($other, 3);
 
-        $auth = $this->createMock(AuthorizationCheckerInterface::class);
+        $auth = $this->createStub(AuthorizationCheckerInterface::class);
         $auth->method('isGranted')->willReturnCallback(
             static fn (string $attr): bool => 'user.edit' === $attr,
         );

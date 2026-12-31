@@ -118,7 +118,7 @@ YAML
      */
     private function resolver(array $map): PublicPathResolver
     {
-        $nodes = $this->createMock(ContentNodeRepository::class);
+        $nodes = $this->createStub(ContentNodeRepository::class);
         $nodes->method('findLiveSiblingSlug')->willReturnCallback(
             function (Site $site, ContentTree $tree, ?ContentNode $parent, string $slug) use ($map): ?ContentNode {
                 foreach ($map as [$p, $s, $node]) {

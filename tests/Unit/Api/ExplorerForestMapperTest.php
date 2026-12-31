@@ -76,7 +76,7 @@ final class ExplorerForestMapperTest extends TestCase
         $trashedId = new \ReflectionProperty(ContentNode::class, 'id');
         $trashedId->setValue($trashed, 99);
 
-        $nodes = $this->createMock(ContentNodeRepository::class);
+        $nodes = $this->createStub(ContentNodeRepository::class);
         $nodes->method('findLiveByTree')->willReturnCallback(
             static function (Site $s, ContentTree $tree) use ($docs, $readme, $gallery): array {
                 return match ($tree) {
@@ -87,7 +87,7 @@ final class ExplorerForestMapperTest extends TestCase
         );
         $nodes->method('findTrash')->willReturn([$trashed]);
 
-        $media = $this->createMock(MediaAssetRepository::class);
+        $media = $this->createStub(MediaAssetRepository::class);
         $media->method('findLiveAll')->willReturn([$logo]);
         $media->method('findTrash')->willReturn([]);
 

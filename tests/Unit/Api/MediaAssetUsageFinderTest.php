@@ -47,8 +47,8 @@ final class MediaAssetUsageFinderTest extends TestCase
         $this->setEntityId($doc, 33);
 
         $nodes = $this->createMock(ContentNodeRepository::class);
-        $nodes->method('findLiveMediaRefs')->with(9)->willReturn([$ref]);
-        $nodes->method('findLiveDocumentsWithBody')->with($site)->willReturn([$doc]);
+        $nodes->expects(self::once())->method('findLiveMediaRefs')->with(9)->willReturn([$ref]);
+        $nodes->expects(self::once())->method('findLiveDocumentsWithBody')->with($site)->willReturn([$doc]);
 
         $usage = (new MediaAssetUsageFinder($nodes, new LexicalMediaEmbedScanner()))->find($site, $asset);
 

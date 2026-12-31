@@ -97,7 +97,7 @@ final class ContentNodeCopierTest extends TestCase
             ->setSlug('about')
             ->setTitle('About');
 
-        $nodes = $this->createMock(ContentNodeRepository::class);
+        $nodes = $this->createStub(ContentNodeRepository::class);
         $nodes->method('find')->willReturn(null);
         $em = $this->createMock(EntityManagerInterface::class);
         $em->expects(self::never())->method('persist');

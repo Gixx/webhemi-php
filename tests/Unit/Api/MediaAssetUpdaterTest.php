@@ -90,7 +90,7 @@ final class MediaAssetUpdaterTest extends TestCase
             ->setByteSize(12)
             ->setOriginalFilename('a.png');
 
-        $nodes = $this->createMock(ContentNodeRepository::class);
+        $nodes = $this->createStub(ContentNodeRepository::class);
         $nodes->method('find')->willReturn($folder);
         $em = $this->createMock(EntityManagerInterface::class);
         $em->expects(self::never())->method('flush');

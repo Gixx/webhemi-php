@@ -51,7 +51,7 @@ final class UserProfileApiTest extends TestCase
 
     public function testMapperDefaultAvatarUrlIsNull(): void
     {
-        $urls = $this->createMock(UrlGeneratorInterface::class);
+        $urls = $this->createStub(UrlGeneratorInterface::class);
         $mapper = new UserProfileApiMapper($urls);
         $user = (new User())->setEmail('a@b.co');
         $data = $mapper->toArray($user);

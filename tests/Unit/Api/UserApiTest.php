@@ -101,7 +101,7 @@ final class UserApiTest extends TestCase
         $users->expects(self::once())->method('findOneBy')->with(['email' => 'new@webhemi.local'])->willReturn(null);
 
         $roles = $this->createMock(RoleRepository::class);
-        $roles->method('find')->with(1)->willReturn($admin);
+        $roles->expects(self::once())->method('find')->with(1)->willReturn($admin);
 
         $sites = $this->createStub(SiteRepository::class);
         $sync = new UserRoleSync($roles, $sites, $users);
@@ -128,7 +128,7 @@ final class UserApiTest extends TestCase
         $ref->setValue($siteAdmin, 2);
 
         $roles = $this->createMock(RoleRepository::class);
-        $roles->method('find')->with(2)->willReturn($siteAdmin);
+        $roles->expects(self::once())->method('find')->with(2)->willReturn($siteAdmin);
         $sites = $this->createStub(SiteRepository::class);
         $users = $this->createStub(UserRepository::class);
         $sync = new UserRoleSync($roles, $sites, $users);
@@ -148,9 +148,9 @@ final class UserApiTest extends TestCase
         $siteRef->setValue($site, 10);
 
         $roles = $this->createMock(RoleRepository::class);
-        $roles->method('find')->with(1)->willReturn($admin);
+        $roles->expects(self::once())->method('find')->with(1)->willReturn($admin);
         $sites = $this->createMock(SiteRepository::class);
-        $sites->method('find')->with(10)->willReturn($site);
+        $sites->expects(self::once())->method('find')->with(10)->willReturn($site);
         $users = $this->createStub(UserRepository::class);
         $sync = new UserRoleSync($roles, $sites, $users);
 
@@ -202,7 +202,7 @@ final class UserApiTest extends TestCase
         self::assertTrue($input->isValid());
 
         $users = $this->createMock(UserRepository::class);
-        $users->method('findOneBy')->with(['email' => 'taken@b.co'])->willReturn($other);
+        $users->expects(self::once())->method('findOneBy')->with(['email' => 'taken@b.co'])->willReturn($other);
 
         $roles = $this->createStub(RoleRepository::class);
         $sites = $this->createStub(SiteRepository::class);
