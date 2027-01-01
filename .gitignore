@@ -30,3 +30,5 @@
 /.psalm/
 /coverage.xml
 ###< qa ###
+
+.DS_Store
