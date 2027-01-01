@@ -2448,6 +2448,9 @@ html[data-wh-theme=admin] {
 [data-wh-theme=admin] .menu-popup-glyph.settings {
   background-image: url("./icons/system/settings.svg");
 }
+[data-wh-theme=admin] .menu-popup-glyph.website {
+  background-image: url("./icons/system/website.svg");
+}
 [data-wh-theme=admin] {
   /* Product bricks (shell + layouts; CSS only in Phase 1) */
   /* Product: document shell under Admin Theme (no body.dashboard contract).

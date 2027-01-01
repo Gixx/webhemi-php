@@ -2685,6 +2685,8 @@ function explorerBackgroundContextMenu(state) {
     onUploadMedia,
     onPaste,
     onSelectAll,
+    onOpenSite,
+    onOpenSiteDisabled = false,
     onOpenSettings
   } = state;
   const items = [
@@ -2732,18 +2734,28 @@ function explorerBackgroundContextMenu(state) {
       onSelect: onNewPage
     });
   }
-  if (onOpenSettings) {
-    items.push(
-      { kind: "separator", id: "bg-sep-settings" },
-      {
+  if (onOpenSite || onOpenSettings) {
+    items.push({ kind: "separator", id: "bg-sep-settings" });
+    if (onOpenSite) {
+      items.push({
+        kind: "item",
+        id: "open-site",
+        label: "Open site",
+        disabled: onOpenSiteDisabled,
+        icon: menuGlyph("website"),
+        onSelect: onOpenSite
+      });
+    }
+    if (onOpenSettings) {
+      items.push({
         kind: "item",
         id: "settings",
         label: "Settings",
         accessKey: "S",
         icon: menuGlyph("settings"),
         onSelect: onOpenSettings
-      }
-    );
+      });
+    }
   }
   items.push(
     { kind: "separator", id: "bg-sep-2" },
@@ -3467,6 +3479,8 @@ function FileExplorerWindow({
   onRename,
   onSelectAll,
   onRefresh,
+  onOpenSite,
+  onOpenSiteDisabled,
   onOpenSettings,
   onClearSelection,
   statusBarVisible = true,
@@ -3531,6 +3545,8 @@ function FileExplorerWindow({
     onPaste,
     onSelectAll,
     onRefresh,
+    onOpenSite: currentLocation?.role === "site" ? onOpenSite : void 0,
+    onOpenSiteDisabled,
     onOpenSettings: currentLocation?.role === "site" ? onOpenSettings : void 0,
     statusBarVisible,
     onStatusBarToggle
@@ -4596,6 +4612,8 @@ function SiteFileExplorer({
   siteId,
   siteName,
   initialLocationId,
+  onOpenSite,
+  onOpenSiteDisabled,
   onOpenSiteSettings,
   onOpenDocument,
   forestRefreshKey = 0,
@@ -5336,6 +5354,8 @@ function SiteFileExplorer({
         onRename: live && canRename ? () => setPrompt("rename") : void 0,
         onSelectAll: canSelectAll ? handleSelectAll : void 0,
         onClearSelection: clearSelection,
+        onOpenSite,
+        onOpenSiteDisabled,
         onOpenSettings: onOpenSiteSettings,
         onRefresh: () => {
           if (live) {
@@ -40484,6 +40504,31 @@ function siteFaviconFileUrl(siteId, faviconMediaId, apiBaseUrl = "/admin/api") {
   return `${base}/sites/${siteId}/media/${faviconMediaId}/file`;
 }
 
+// src/admin/lib/publicSiteUrl.ts
+function pickPublicSiteHost(hosts, siteId) {
+  const candidates = hosts.filter(
+    (host) => host.siteId === siteId && host.surface === "site" && host.enabled && host.verification === "verified"
+  );
+  if (candidates.length === 0) {
+    return null;
+  }
+  const www = candidates.find((host) => host.host.startsWith("www."));
+  if (www) {
+    return www;
+  }
+  const protectedHost = candidates.find((host) => host.protected);
+  if (protectedHost) {
+    return protectedHost;
+  }
+  return [...candidates].sort((a3, b2) => a3.id - b2.id)[0] ?? null;
+}
+function publicSiteHref(host, location = window.location) {
+  const hostname = host.trim().toLowerCase();
+  const defaultPort = location.protocol === "https:" ? "443" : "80";
+  const portSuffix = location.port && location.port !== defaultPort ? `:${location.port}` : "";
+  return `${location.protocol}//${hostname}${portSuffix}/`;
+}
+
 // src/admin/lib/safeAppPath.ts
 function isSafeAppPath(href) {
   if (!href.startsWith("/") || href.startsWith("//")) {
@@ -42512,6 +42557,19 @@ function AdminDesktop({
     };
   }, [usersWindowOpen, api, handleApiFailure, clearUsersStatusMessage]);
   useEffect39(() => {
+    let cancelled = false;
+    void (async () => {
+      const result = await api.listHosts();
+      if (cancelled || !result.ok) {
+        return;
+      }
+      setHostsRows(result.data.map(toWindowHost));
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [api]);
+  useEffect39(() => {
     if (!hostsWindowOpen && !sitesWindowOpen) {
       return;
     }
@@ -42677,15 +42735,35 @@ function AdminDesktop({
   };
   const { openContextMenu, contextMenu } = useAdminContextMenu();
   const refreshDesktopSites = useCallback13(async () => {
-    const result = await api.listSites();
-    if (!result.ok) {
-      return;
+    const [sitesResult, hostsResult] = await Promise.all([
+      api.listSites(),
+      api.listHosts()
+    ]);
+    if (sitesResult.ok) {
+      setDesktopSites(sitesResult.data.map(toDesktopSite));
+      if (sitesWindowOpen) {
+        setSitesRows(sitesResult.data.map(toWindowSite));
+      }
     }
-    setDesktopSites(result.data.map(toDesktopSite));
-    if (sitesWindowOpen) {
-      setSitesRows(result.data.map(toWindowSite));
+    if (hostsResult.ok) {
+      setHostsRows(hostsResult.data.map(toWindowHost));
     }
   }, [api, sitesWindowOpen]);
+  const publicSiteOpenState = (siteId) => {
+    const host = pickPublicSiteHost(hostsRows, siteId);
+    if (!host) {
+      return { href: null, disabled: true };
+    }
+    const href = publicSiteHref(host.host);
+    return { href, disabled: !isSafeHttpUrl(href) };
+  };
+  const openPublicSite = (site) => {
+    const { href, disabled } = publicSiteOpenState(site.id);
+    if (disabled || !href) {
+      return;
+    }
+    window.open(href, "_blank", "noopener,noreferrer");
+  };
   const openDesktopEmptyMenu = (event) => {
     const target = event.target;
     if (target.closest(".desktop-window, .icon, #toolbar, #start-menu")) {
@@ -42708,6 +42786,7 @@ function AdminDesktop({
     );
   };
   const openDesktopSiteMenu = (site, event) => {
+    const openSiteState = publicSiteOpenState(site.id);
     openContextMenu(
       event,
       [
@@ -42717,6 +42796,23 @@ function AdminDesktop({
           label: "Open",
           accessKey: "O",
           onSelect: () => openSite(site)
+        },
+        { kind: "separator", id: "site-sep-settings" },
+        {
+          kind: "item",
+          id: "open-site",
+          label: "Open site",
+          disabled: openSiteState.disabled,
+          icon: menuGlyph("website"),
+          onSelect: () => openPublicSite(site)
+        },
+        {
+          kind: "item",
+          id: "settings",
+          label: "Settings",
+          accessKey: "S",
+          icon: menuGlyph("settings"),
+          onSelect: () => openSiteSettings(site)
         }
       ],
       site.name
@@ -44187,6 +44283,8 @@ function AdminDesktop({
                 siteName: site.name,
                 tree: explorerTreeForSite(site),
                 forestRefreshKey: explorerForestRefreshBySite[siteIdNum] ?? 0,
+                onOpenSite: () => openPublicSite(site),
+                onOpenSiteDisabled: publicSiteOpenState(siteIdNum).disabled,
                 onOpenSiteSettings: () => openSiteSettings(site),
                 onOpenDocument: (item) => {
                   const ref = parseExplorerEntityId(item.id);
